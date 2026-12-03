@@ -14,7 +14,11 @@ from ai_company.enums import TaskKind
 from ai_company.ids import new_id
 from ai_company.paths import data_dir, executions_dir, project_root
 from ai_company.services.audit import record_audit
-from ai_company.services.cursor_runner import run_cursor_cli
+from ai_company.services.cursor_runner import (
+    CURSOR_AUTH_ERROR,
+    is_cursor_auth_error,
+    run_cursor_cli,
+)
 from ai_company.services.progress import emit as progress
 from ai_company.services.result_parser import RoleParseKind, parse_for_kind
 from ai_company.services.validation import (
@@ -176,6 +180,10 @@ def run_cursor_worker(
         # missing_field:status): the supervisor and `status` show it.
         result_json["parse_error"] = parsed.error
     result_json["parse_kind"] = parse_kind
+    if not success and is_cursor_auth_error(f"{capture.stderr}\n{capture.stdout}"):
+        # Every task would fail the same way: the autonomous loop stops on this.
+        result_json["error_kind"] = CURSOR_AUTH_ERROR
+        progress(f"Cursor認証エラー  {task.id}  agent login か CURSOR_API_KEY を確認してください")
 
     reported = []
     if isinstance(result_json.get("changed_files"), list):

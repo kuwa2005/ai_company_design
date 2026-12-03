@@ -50,6 +50,46 @@ def _run(cmd: list[str], *, timeout: int = 15) -> tuple[int, str, str]:
         return 124, "", "timeout"
 
 
+def classify_cursor_auth(
+    code: int, output: str, *, api_key_set: bool
+) -> tuple[str, str, str]:
+    """(status, detail, hint) for ``agent whoami``.
+
+    ``whoami`` can exit 0 with "Login successful … unable to fetch user details"
+    when CURSOR_API_KEY is set but invalid, so the exit code alone is not proof.
+    Broken credentials (a key that is rejected, a stale stored login) are FAIL:
+    every --runner cursor task would fail at once. No login at all is WARN,
+    because --runner mock still works.
+    """
+    from ai_company.services.cursor_runner import is_cursor_auth_error
+
+    text = (output or "").strip()
+    lower = text.lower()
+    key_hint = (
+        "CURSOR_API_KEY is set but rejected: issue a new key and replace it, "
+        "or unset it and run: agent login"
+    )
+    if "invalid" in lower or "unable to fetch user details" in lower:
+        return (
+            "FAIL",
+            "Cursor rejected the credentials (invalid API key or stale login)",
+            key_hint if api_key_set else "Run: agent login",
+        )
+    if is_cursor_auth_error(text):
+        if api_key_set:
+            return ("FAIL", "not logged in although CURSOR_API_KEY is set", key_hint)
+        return (
+            "WARN",
+            "not logged in (--runner cursor will fail; mock is fine)",
+            "Run: agent login",
+        )
+    if code == 0 and text:
+        return ("PASS", "agent whoami succeeded (details redacted)", "")
+    if code == 0:
+        return ("WARN", "whoami unclear", "Run: agent login")
+    return ("WARN", "not logged in or whoami unsupported", "Run: agent login")
+
+
 def _prompts_dir() -> Path:
     try:
         from ai_company.services.prompt_builder import prompts_dir
@@ -119,18 +159,10 @@ def run_doctor(*, workspace: Path | None = None) -> DoctorReport:
             report.add("cursor_cli_flags", "PASS", "required flags mentioned in --help")
 
         code_a, out_a, err_a = _run([exe, "whoami"], timeout=20)
-        auth_text = (out_a or err_a or "").lower()
-        if code_a == 0 and auth_text and "not logged in" not in auth_text:
-            report.add("cursor_auth", "PASS", "agent whoami succeeded (details redacted)")
-        elif code_a == 0:
-            report.add("cursor_auth", "WARN", "whoami unclear", "Run: agent login")
-        else:
-            report.add(
-                "cursor_auth",
-                "WARN",
-                "not logged in or whoami unsupported",
-                "Run: agent login",
-            )
+        status_a, detail_a, hint_a = classify_cursor_auth(
+            code_a, f"{out_a}\n{err_a}", api_key_set=bool(os.environ.get("CURSOR_API_KEY"))
+        )
+        report.add("cursor_auth", status_a, detail_a, hint_a)
 
     if not ws.exists():
         report.add("workspace", "FAIL", f"missing: {ws}", "cd into a project directory")

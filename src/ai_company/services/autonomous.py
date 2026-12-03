@@ -83,6 +83,34 @@ def _policy_deadlock_progress(lines: list[str]) -> str:
     )
 
 
+def _cursor_auth_failed(session: Session, sched: SchedulerResult) -> str | None:
+    """Task id of a run this cycle that failed because Cursor rejected the login.
+
+    Authentication is account-wide: every later task fails the same way in
+    seconds, burning retries and cycles (owner report 2026-12-04: 40 cycles of
+    errors). Stop and tell the person to log in instead.
+    """
+    from ai_company.db.models import Execution
+    from ai_company.services.cursor_runner import CURSOR_AUTH_ERROR
+
+    for d in sched.details:
+        exec_id = d.get("execution_id")
+        if not exec_id:
+            continue
+        execution = session.get(Execution, str(exec_id))
+        payload = (execution.result_json or {}) if execution is not None else {}
+        if payload.get("error_kind") == CURSOR_AUTH_ERROR:
+            return str(d.get("task_id") or exec_id)
+    return None
+
+
+CURSOR_AUTH_STOP_MESSAGE = (
+    "停止  理由=Cursorの認証エラー（APIキーが無効、またはログイン切れ）。"
+    "`agent login` でログインし直すか、CURSOR_API_KEY を有効なキーに替えて（または外して）から、"
+    "`ai-company doctor` で確認して再開してください"
+)
+
+
 def _time_window_stall(
     session: Session, sched: SchedulerResult, cfg: AppConfig
 ) -> BudgetWindowWait | None:
@@ -580,6 +608,11 @@ def continue_until_gate(
             f"延期={sched.deferred} 抑制={sched.throttled}"
         )
 
+        if _cursor_auth_failed(session, sched) is not None:
+            result.stopped_reason = "cursor_auth"
+            progress("継続実行" + CURSOR_AUTH_STOP_MESSAGE)
+            break
+
         # After a cycle: stop only for human gates or no runnable work
         if _pending_approvals(session) > 0:
             result.stopped_reason = "blocked_exception"
@@ -766,6 +799,13 @@ def run_autonomous(
             f"延期={sched.deferred} 抑制={sched.throttled}  "
             f"{_progress_snapshot(session, project_id)}"
         )
+
+        if _cursor_auth_failed(session, sched) is not None:
+            result.stopped_reason = "cursor_auth"
+            result.project_status = project.status
+            result.summaries.append(human_summary(session, project_id=project_id))
+            progress("自動実行" + CURSOR_AUTH_STOP_MESSAGE)
+            break
 
         wait = _time_window_stall(session, sched, cfg)
         if wait is not None:

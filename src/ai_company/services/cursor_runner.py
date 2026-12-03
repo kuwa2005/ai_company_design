@@ -18,6 +18,28 @@ from ai_company.paths import project_root
 from ai_company.services.policy_engine import is_read_only_kind
 from ai_company.services.prompt_builder import build_task_prompt
 
+# Messages the Cursor Agent CLI prints when it cannot authenticate (observed with
+# agent 2026.11.x): an invalid CURSOR_API_KEY, a stale stored login, or none at all.
+# `agent whoami` may still exit 0 and say "Login successful" in the first case.
+_AUTH_ERROR_MARKERS = (
+    "api key is invalid",
+    "stored authentication is invalid",
+    "authentication required",
+    "please run 'agent login'",
+    "unable to fetch user details",
+    "not logged in",
+)
+
+
+CURSOR_AUTH_ERROR = "cursor_auth"
+"""``Execution.result_json["error_kind"]`` of a run that failed to authenticate."""
+
+
+def is_cursor_auth_error(text: str) -> bool:
+    """True when Cursor CLI output says it is not (validly) authenticated."""
+    lower = (text or "").lower()
+    return any(m in lower for m in _AUTH_ERROR_MARKERS)
+
 
 @dataclass(frozen=True)
 class RunnerCapture:

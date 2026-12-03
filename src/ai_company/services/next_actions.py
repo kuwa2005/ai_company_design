@@ -101,6 +101,10 @@ def human_next_actions(
             "予算待ち（時間枠の上限）のため停止しました。"
             "同じ時間枠の中で再試行しても進まないため、空回りせずに止めています。"
         ),
+        "cursor_auth": (
+            "Cursor の認証エラー（APIキーが無効、またはログイン切れ）のため停止しました。"
+            "このまま続けても全タスクが同じ理由で失敗します。"
+        ),
         "policy_denied": (
             "権限（permissions.yaml）で起動できないタスクだけが残ったため、"
             "空回りせずに止めました。担当役割の見直しか権限の判断が必要です。"
@@ -243,6 +247,19 @@ def human_next_actions(
         lines.append("   ai-company status --debug")
         for t in blocked:
             lines.append(f"   ai-company debug task {t.id}")
+        return "\n".join(lines)
+
+    # Priority 1.2: Cursor cannot authenticate → log in, check, then continue
+    if stopped_reason == "cursor_auth":
+        lines.append("Cursor にログインし直してから再開してください。")
+        lines.append("")
+        lines.append("1) 認証を直す（どちらか）:")
+        lines.append("   agent login")
+        lines.append("   または CURSOR_API_KEY を有効なキーに替える／無効なら unset する")
+        lines.append("2) 確認（cursor_auth が PASS になること）:")
+        lines.append("   ai-company doctor")
+        lines.append("3) 再開:")
+        lines.append(f"   {continue_cmd}")
         return "\n".join(lines)
 
     # Priority 1.5: rolling-window budget cap → wait, then continue (not a spin)
