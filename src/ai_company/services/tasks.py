@@ -171,7 +171,9 @@ def dependencies_satisfied(session: Session, task_id: str) -> bool:
     return True
 
 
-_SOFT_GATE_KINDS = frozenset({"department_work", "head_brief", "attendance_review"})
+_SOFT_GATE_KINDS = frozenset(
+    {"department_work", "head_brief", "attendance_review", "org_design"}
+)
 
 
 def refresh_task_readiness(session: Session, task_id: str) -> Task:

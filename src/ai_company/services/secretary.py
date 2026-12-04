@@ -95,6 +95,7 @@ __all__ = [
     "scheduler_continue_command",
     "StaffingProposal",
     "start_goal",
+    "start_template",
     "StartResult",
     "TaskProposal",
     "understand_goal",
@@ -135,6 +136,8 @@ class StartResult:
     # 部長所見を起票しなかった部 → 理由（権限プロファイル無し・人数上限など）
     head_brief_skipped: dict[str, str] = field(default_factory=dict)
     attendance_review_task: Task | None = None
+    # 組織設計タスク（org_design.enabled のとき）。結果を検証してから部・課・タスクを起票する
+    org_design_task: Task | None = None
 
 
 
@@ -179,15 +182,20 @@ def apply_plan(
     *,
     config: AppConfig | None = None,
     minutes: MeetingMinutes | None = None,
+    project: Project | None = None,
 ) -> StartResult:
     """Persist project, tasks, staffing. Does not start workers.
+
+    ``project`` reuses an existing project (the fixed-template fallback of an
+    org design); otherwise a new project is created.
 
     When executive-meeting ``minutes`` are given, each task is filed in the
     部/課 the meeting decided (not re-derived), so minutes and DB always agree.
     """
     cfg = config or load_config()
     decided = {a.task_title: a for a in (minutes.assignments if minutes else [])}
-    project = create_project(session, name=plan.project_name, goal=plan.goal)
+    if project is None:
+        project = create_project(session, name=plan.project_name, goal=plan.goal)
     record_audit(
         session,
         event_type="secretary_plan_applied",
@@ -284,15 +292,60 @@ def start_goal(
     config: AppConfig | None = None,
     hold_meeting: bool = True,
     all_departments: bool = False,
+    org_design: bool | None = None,
 ) -> StartResult:
-    """社長の依頼 → 秘書が計画 → 重役会議で部/課へ割り当て → タスク起票."""
+    """社長の依頼 → 秘書が計画 → タスク起票.
+
+    動的組織（``org_design.enabled``）: 案件を作り、組織設計タスクを 1 件だけ起票する。
+    組織設計 Worker の結果を秘書が検証して部・課・担当者とワークフローを起票する
+    （不合格・失敗なら固定テンプレート = 従来の重役会議）。オフのときは従来どおり。
+    """
     cfg = config or load_config()
     plan = understand_goal(goal)
+    use_org_design = cfg.settings.org_design.enabled if org_design is None else org_design
+    if use_org_design:
+        from ai_company.services.org_design import issue_org_design
+
+        project = create_project(session, name=plan.project_name, goal=plan.goal)
+        task = issue_org_design(
+            session,
+            project=project,
+            hold_meeting=hold_meeting,
+            all_departments=all_departments,
+            config=cfg,
+        )
+        session.flush()
+        return StartResult(
+            project=project,
+            tasks=[task],
+            staffing=[],
+            summary=human_summary(session, project_id=project.id),
+            org_design_task=task,
+        )
+    return start_template(
+        session, plan, config=cfg, hold_meeting=hold_meeting, all_departments=all_departments
+    )
+
+
+def start_template(
+    session: Session,
+    plan: GoalPlan,
+    *,
+    config: AppConfig | None = None,
+    hold_meeting: bool = True,
+    all_departments: bool = False,
+    project: Project | None = None,
+) -> StartResult:
+    """固定テンプレート: 重役会議で部/課へ割り当て → タスク起票（従来の流れ）.
+
+    ``project`` があればその案件に起票する（組織設計のフォールバック）。
+    """
+    cfg = config or load_config()
     if not hold_meeting:
-        return apply_plan(session, plan, config=cfg)
+        return apply_plan(session, plan, config=cfg, project=project)
     # 重役会議が先に部/課を決め、秘書はその決議どおりに起票する（M-3）。
     minutes = convene_executive_meeting(plan, config=cfg, all_departments=all_departments)
-    result = apply_plan(session, plan, config=cfg, minutes=minutes)
+    result = apply_plan(session, plan, config=cfg, minutes=minutes, project=project)
     result.meeting = record_executive_meeting(
         session, minutes, project_id=result.project.id
     )

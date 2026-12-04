@@ -293,6 +293,13 @@ def start_cmd(
             all_departments=all_departments,
         )
         console.print(f"[green]案件[/green] {result.project.id}  {escape(result.project.name)}")
+        if result.org_design_task is not None:
+            console.print(
+                "組織設計: 秘書室／企画課が、依頼に合わせて部・課・担当者とワークフローを設計します"
+                f"（{result.org_design_task.id}）。秘書が検証して立ち上げます"
+                "（不合格・失敗のときは固定の型＝重役会議で進めます）。",
+                markup=False,
+            )
         if result.meeting is not None:
             from ai_company.services.executive_meeting import minutes_brief
 
@@ -488,8 +495,29 @@ def roles_cmd() -> None:
 
 
 @app.command("org")
-def org_cmd() -> None:
+def org_cmd(
+    project: str | None = typer.Option(
+        None, "--project", help="この案件のために立ち上げた組織（動的組織）を表示する"
+    ),
+) -> None:
     """Show departments (部) → sections (課) → roles, and department heads."""
+    if project:
+        from ai_company.services.dynamic_org import org_chart_lines
+        from ai_company.services.org_design import minutes_path
+
+        with session_scope():  # refreshes the dynamic org mirror
+            lines = org_chart_lines(project)
+        if not lines:
+            console.print(
+                "この案件には組織設計で立ち上げた組織がありません"
+                "（組織設計の結果待ち、または固定の型で進行中）。",
+                markup=False,
+            )
+            return
+        console.print("常設: 秘書室（計画・進行）、品質保証部（独立検証・判定）", markup=False)
+        console.print("\n".join(lines), markup=False)
+        console.print(f"議事録: {minutes_path(project)}", markup=False)
+        return
     from ai_company.org import org_tree_text
 
     console.print(org_tree_text(), markup=False)

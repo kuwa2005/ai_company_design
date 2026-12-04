@@ -43,6 +43,9 @@ def tmp_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     settings_path = cfg / "settings.yaml"
     settings = yaml.safe_load(settings_path.read_text(encoding="utf-8"))
     settings["executive_meeting"]["head_llm"]["enabled"] = False
+    # Same for the org design (動的組織): the shipped default is on; tests of it
+    # enable it explicitly (tests/test_org_design.py).
+    settings["org_design"]["enabled"] = False
     settings_path.write_text(yaml.safe_dump(settings, allow_unicode=True), encoding="utf-8")
 
     clear_config_cache()

@@ -9,7 +9,8 @@ from sqlalchemy.orm import Mapped, Session, mapped_column
 
 from ai_company.db.models import Base
 
-SCHEMA_VERSION = 4  # 4: tasks.department_id / tasks.section_id
+# 4: tasks.department_id / tasks.section_id; 5: org_units / org_roles / org_history
+SCHEMA_VERSION = 5
 
 
 class SchemaVersion(Base):

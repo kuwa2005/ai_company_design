@@ -158,6 +158,46 @@ class ExecutiveMeetingConfig(BaseModel):
     require_decisions_before_release: bool = True
 
 
+class OrgDesignLimits(BaseModel):
+    max_departments: int = Field(default=4, ge=1)
+    max_sections_per_department: int = Field(default=3, ge=1)
+    max_roles_per_section: int = Field(default=3, ge=1)
+    max_roles_total: int = Field(default=10, ge=1)
+    max_workflow_tasks: int = Field(default=12, ge=1)
+    max_instructions_chars: int = Field(default=1500, ge=100)
+
+
+class OrgDesignConfig(BaseModel):
+    """動的組織（17_DYNAMIC_ORGANIZATION.md）: 依頼ごとに部・課・担当者を立ち上げる.
+
+    秘書室／企画課の組織設計 Worker（kind=org_design, 読み取り専用）が依頼に合う
+    部・課・役割・ワークフローを JSON で出し、秘書が検証して案件に登録する。
+    失敗・不合格・リトライ上限・停止では従来の固定テンプレート（重役会議）で起票する。
+    """
+
+    enabled: bool = True
+    role: str = "org_designer"
+    estimated_cost: float = Field(default=0.1, ge=0.0)
+    max_retries: int = Field(default=1, ge=0)
+    # 未着手のまま待たされた組織設計を固定テンプレートへ戻すまでのサイクル数
+    max_wait_cycles: int = Field(default=3, ge=0)
+    # 秘書が新しい役割に与えてよい権限（社長が管理する上限）。ここに無い権限は付かない。
+    permission_ceiling: list[str] = Field(
+        default_factory=lambda: [
+            "code.read",
+            "code.edit",
+            "code.commit",
+            "test.execute",
+            "shell.safe",
+            "validation.read",
+            "project.report",
+        ]
+    )
+    limits: OrgDesignLimits = Field(default_factory=OrgDesignLimits)
+    # 組織設計 Worker に参考として渡す、過去の案件の組織の記録の件数
+    history_hints: int = Field(default=3, ge=0)
+
+
 class SettingsConfig(BaseModel):
     scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
     worker: WorkerConfig = Field(default_factory=WorkerConfig)
@@ -168,6 +208,7 @@ class SettingsConfig(BaseModel):
         default_factory=MeetingResolutionsConfig
     )
     executive_meeting: ExecutiveMeetingConfig = Field(default_factory=ExecutiveMeetingConfig)
+    org_design: OrgDesignConfig = Field(default_factory=OrgDesignConfig)
 
 
 class BudgetValidationLimits(BaseModel):

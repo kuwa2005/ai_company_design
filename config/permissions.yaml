@@ -116,6 +116,17 @@ profiles:
       - task.create
       - validation.read
       - project.report
+  # 秘書室／企画課の組織設計担当（kind=org_design, 読み取り専用）。設計 JSON を返すだけで、
+  # 組織の登録・タスク起票は秘書が検証してから行う。
+  org_designer:
+    permissions:
+      - code.read
+      - project.report
+  # 品質保証部／独立検証課の資料レビュー（動的組織の document / research 成果物）
+  document_reviewer:
+    permissions:
+      - code.read
+      - validation.report
   project_coordinator:
     permissions:
       - code.read

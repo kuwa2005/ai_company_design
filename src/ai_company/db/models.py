@@ -259,3 +259,57 @@ class JudgeDecision(Base):
     conflicting_reviews: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
     repair_tasks: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+# --- 動的組織（17_DYNAMIC_ORGANIZATION.md） ---------------------------------
+# 案件ごとに立ち上げた部・課・役割。案件の完了で dissolved_at が入る（解散）。
+
+
+class OrgUnit(Base):
+    __tablename__ = "org_units"
+    __table_args__ = (UniqueConstraint("project_id", "unit_id", "parent_id"),)
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), nullable=False, index=True)
+    # 部 = department（unit_id は ``<base>__<tag>``）、課 = section（unit_id は部の中で一意）
+    kind: Mapped[str] = mapped_column(String(16), nullable=False)
+    unit_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    parent_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    name_ja: Mapped[str] = mapped_column(String(128), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="")
+    head_role: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    dissolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class OrgRole(Base):
+    __tablename__ = "org_roles"
+
+    role_id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id"), nullable=False, index=True)
+    title_ja: Mapped[str] = mapped_column(String(128), nullable=False)
+    layer: Mapped[str] = mapped_column(String(16), default="worker")
+    reports_to: Mapped[str] = mapped_column(String(64), nullable=False)
+    department_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    section_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    handles: Mapped[str] = mapped_column(Text, default="")
+    instructions: Mapped[str] = mapped_column(Text, default="")
+    permissions: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
+    position: Mapped[int] = mapped_column(Integer, default=0)
+    dissolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+
+
+class OrgHistory(Base):
+    """解散した組織の記録（構成と結果）。次の組織設計で参考にする."""
+
+    __tablename__ = "org_history"
+
+    id: Mapped[str] = mapped_column(String(64), primary_key=True)
+    project_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    goal: Mapped[str] = mapped_column(Text, default="")
+    deliverable_type: Mapped[str] = mapped_column(String(32), default="")
+    structure: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    outcome: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())

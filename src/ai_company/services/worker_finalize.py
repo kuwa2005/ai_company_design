@@ -244,6 +244,29 @@ def _finalize_execution(
             refresh_dependents(session, task.id)
             return execution
 
+        if task.kind in {TaskKind.ORG_DESIGN, "org_design"}:
+            # 組織設計: 秘書側で検証し、部・課・担当者を立ち上げてワークフローを起票
+            # （不合格・"template" は固定テンプレート = 従来の重役会議で起票）
+            from ai_company.services.org_design import apply_org_design
+            from ai_company.services.tasks import refresh_dependents
+
+            apply_org_design(
+                session, task=task, payload=execution.result_json or {}, config=cfg
+            )
+            task.status = TaskStatus.DONE
+            session.flush()
+            record_audit(
+                session,
+                event_type="task_completed",
+                actor_type="worker",
+                actor_id=worker.id,
+                target_type="task",
+                target_id=task.id,
+                metadata={"execution_id": execution.id, "kind": "org_design"},
+            )
+            refresh_dependents(session, task.id)
+            return execution
+
         if task.kind in {TaskKind.HEAD_BRIEF, "head_brief"}:
             # 部長所見: 秘書側で検証し、自部門の Work Order だけを起票（失敗はテンプレートへ）
             from ai_company.services.head_briefs import apply_head_brief
@@ -498,7 +521,24 @@ def _finalize_execution(
             target_id=task.id,
             metadata={"reason": "timeout", "retry_count": task.retry_count},
         )
-    if task.retry_count > task.max_retries and task.kind in {TaskKind.HEAD_BRIEF, "head_brief"}:
+    if task.retry_count > task.max_retries and task.kind in {
+        TaskKind.ORG_DESIGN,
+        "org_design",
+    }:
+        # 組織設計の失敗も上申しない: 固定テンプレートで起票して閉じる。
+        from ai_company.services.org_design import close_failed_org_design
+
+        close_failed_org_design(
+            session,
+            task=task,
+            reason=f"retries_exhausted:{task.retry_count}/{task.max_retries}",
+            config=cfg,
+        )
+        cg.record_failure_and_maybe_trip(session)
+    elif task.retry_count > task.max_retries and task.kind in {
+        TaskKind.HEAD_BRIEF,
+        "head_brief",
+    }:
         # 部長所見そのものの失敗は上申しない: 保留テンプレートを起票して閉じる。
         from ai_company.services.head_briefs import close_failed_head_brief
 

@@ -67,6 +67,10 @@ def run_mock_worker(
                 "mock": True,
                 "task_id": task.id,
             }
+        elif task.kind in {TaskKind.ORG_DESIGN, "org_design"}:
+            from ai_company.services.org_design import build_mock_org_design
+
+            result = build_mock_org_design(task)
         elif task.kind in {TaskKind.HEAD_BRIEF, "head_brief"}:
             from ai_company.services.head_briefs import build_mock_head_brief
 

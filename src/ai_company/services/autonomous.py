@@ -228,7 +228,7 @@ def _awaiting_decision(session: Session, project_id: str | None) -> bool:
     )
 
 
-_DOCUMENT_WORK_KINDS = ("department_work", "head_brief", "attendance_review")
+_DOCUMENT_WORK_KINDS = ("department_work", "head_brief", "attendance_review", "org_design")
 
 
 def _open_document_work(session: Session, project_id: str) -> int:
@@ -339,6 +339,10 @@ def create_release_candidate(
         ).all()
     )
     demo_ok = bool(demo_tasks) and all(t.status == TaskStatus.DONE for t in demo_tasks)
+    from ai_company.services.dynamic_org import org_chart_lines, project_has_dynamic_org
+
+    dynamic = project_has_dynamic_org(session, project.id)
+    org_lines = org_chart_lines(project.id) if dynamic else []
     phase_mark = "[x]" if phase == "release_ready" else "[ ]"
     from ai_company.services.meeting_questions import (
         numbered_meeting_questions,
@@ -353,10 +357,21 @@ def create_release_candidate(
         f"- {'[ ]' if open_q else '[x]'} 社長への確認事項: 回答済み {answered} 件"
         + (f"・未回答 {len(open_q)} 件" if open_q else ""),
         f"- [x] 出荷ポリシー: {policy_snapshot(cfg)}",
-        f"- {'[x]' if demo_ok else '[ ]'} 管理者デモシナリオ通過"
-        + (f"（{len(demo_tasks)} tasks）" if demo_tasks else "（デモタスク未作成）"),
-        "- [ ] 営業／保守資料パス（あれば）",
     ]
+    if dynamic:
+        # 動的組織: 管理者デモの型は無い。組織設計で起票した作業の完了で見る
+        from ai_company.services.closure_loops import all_implementation_done
+
+        work_ok = all_implementation_done(session, project.id)
+        checklist.append(
+            f"- {'[x]' if work_ok else '[ ]'} 組織設計で立ち上げた部・課の作業がすべて検証済み"
+        )
+    else:
+        checklist += [
+            f"- {'[x]' if demo_ok else '[ ]'} 管理者デモシナリオ通過"
+            + (f"（{len(demo_tasks)} tasks）" if demo_tasks else "（デモタスク未作成）"),
+            "- [ ] 営業／保守資料パス（あれば）",
+        ]
     # Attach recent validation evidence paths / execution ids
     from ai_company.db.models import Execution, ValidationResult
 
@@ -394,7 +409,14 @@ def create_release_candidate(
         f"Project: {project.id} — {project.name}\n\n"
         f"Goal: {project.goal}\n\n"
         f"## Checklist\n\n" + "\n".join(checklist) + "\n\n"
-        "## Closure CLEAR\n\n"
+        + (
+            "## 組織（この案件のために立ち上げ、完了で解散）\n\n"
+            + "\n".join(org_lines)
+            + "\n\n"
+            if org_lines
+            else ""
+        )
+        + "## Closure CLEAR\n\n"
         + ("\n".join(clear_list) if clear_list else "(none)")
         + "\n\n"
         "## Validation Evidence\n\n"
@@ -432,6 +454,16 @@ def create_release_candidate(
         target_id=art.id,
         metadata={"project_id": project.id, "path": str(path), "phase": phase},
     )
+    if dynamic:
+        # 案件の完了で組織を解散し、構成と結果を記録する（次の組織設計の参考）
+        from ai_company.services.dynamic_org import dissolve_project_org
+        from ai_company.services.org_design import project_deliverable_type
+
+        dissolve_project_org(
+            session,
+            project_id=project.id,
+            deliverable_type=project_deliverable_type(session, project.id),
+        )
     return art
 
 

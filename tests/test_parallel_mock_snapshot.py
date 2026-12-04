@@ -32,7 +32,8 @@ def _use_shipped_config(tmp_env: Path) -> None:
 
 def test_design_starts_after_parallel_head_brief(db_session: Session, tmp_env: Path) -> None:
     _use_shipped_config(tmp_env)
-    started = start_goal(db_session, LEGAL_ONLY_GOAL)
+    # 固定テンプレートの並列実行の再現（組織設計を経由しない）
+    started = start_goal(db_session, LEGAL_ONLY_GOAL, org_design=False)
     pid = started.project.id
 
     briefs = db_session.scalars(

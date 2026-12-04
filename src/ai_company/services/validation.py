@@ -28,6 +28,8 @@ REVIEW_TYPE_TO_ROLE = {
     "security": "security_reviewer",
     "edge_case": "edge_case_reviewer",
     "architecture": "architecture_reviewer",
+    # 資料・調査などコード以外の成果物（動的組織の document / research）
+    "document": "document_reviewer",
 }
 
 VALIDATION_ROLES = set(REVIEW_TYPE_TO_ROLE.values()) | {"reviewer", "qa", "qa_worker"}
@@ -89,6 +91,46 @@ def required_review_types(
     return types[:cap]
 
 
+def _review_types_for_deliverable(parent: Task, review_types: list[str]) -> list[str]:
+    """Documents get a document review instead of code tests (動的組織).
+
+    ``document`` / ``research`` → only the document review (there is no code to
+    test); ``mixed`` → the document review is added to the code reviews.
+    """
+    from ai_company.services.org_design import DOCUMENT_TYPES, task_deliverable_type
+
+    dtype = task_deliverable_type(parent)
+    if dtype in DOCUMENT_TYPES:
+        return ["document"]
+    if dtype == "mixed" and "document" not in review_types:
+        return [*review_types, "document"]
+    return review_types
+
+
+def repair_owner(parent: Task) -> dict[str, Any]:
+    """Who repairs a rejected task: a dynamic role keeps its own work (and 部/課).
+
+    Fixed roles keep the historical owner (coding_worker, placed by title).
+    """
+    from ai_company import dynamic_registry
+
+    if dynamic_registry.get_role(parent.role_required) is not None:
+        return {
+            "role_required": parent.role_required,
+            "department_id": parent.department_id,
+            "section_id": parent.section_id,
+        }
+    return {"role_required": "coding_worker"}
+
+
+def inherit_deliverable(parent: Task, child: Task) -> None:
+    """A repair of an org-design work task keeps its deliverable constraints."""
+    from ai_company.services.org_design import task_deliverable_type
+
+    if task_deliverable_type(parent):
+        child.constraints = parent.constraints
+
+
 def _phase_gate_for_task(session: Session, parent: Task, config: AppConfig) -> str | None:
     """Map project delivery phase to a validation phase_gates key."""
     if not parent.project_id:
@@ -124,6 +166,7 @@ def start_validation_gate(
     review_types = required_review_types(
         parent.risk_level or "medium", cfg, phase_gate=phase_key
     )
+    review_types = _review_types_for_deliverable(parent, review_types)
     plan = ValidationPlan(
         id=new_id("VPLAN"),
         task_id=parent.id,
@@ -495,14 +538,15 @@ def enqueue_ship_first_residuals(
             f"無視理由: {ignored}\n"
             f"指摘:\n{body}"
         ),
-        role_required="coding_worker",
         estimated_cost=parent.estimated_cost,
         parent_task_id=parent.id,
         kind=TaskKind.IMPLEMENTATION,
         risk_level=parent.risk_level or "medium",
         acceptance_criteria="無視された検証 FAIL/UNCERTAIN が再検証で PASS になる",
         config=cfg,
+        **repair_owner(parent),
     )
+    inherit_deliverable(parent, residual)
     record_audit(
         session,
         event_type="ship_first_residual_enqueued",
@@ -722,13 +766,14 @@ def finalize_judge(
                     priority=parent.priority + 5,
                     project_id=parent.project_id,
                     objective=f"Repair after judge REJECT: {reasons}",
-                    role_required="coding_worker",
                     estimated_cost=parent.estimated_cost,
                     parent_task_id=parent.id,
                     kind=TaskKind.REPAIR,
                     risk_level=parent.risk_level,
                     config=cfg,
+                    **repair_owner(parent),
                 )
+                inherit_deliverable(parent, repair)
                 decision.repair_tasks = [repair.id]
                 parent.status = TaskStatus.FAILED
                 session.flush()

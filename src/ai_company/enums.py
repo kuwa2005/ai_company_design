@@ -42,6 +42,8 @@ class TaskKind(StrEnum):
     HEAD_BRIEF = "head_brief"
     # 招集見直し（キーワード判定の出席者に LLM が部を追加招集する。読み取り専用）
     ATTENDANCE_REVIEW = "attendance_review"
+    # 組織設計（依頼に合わせて部・課・担当者とワークフローを設計する。読み取り専用）
+    ORG_DESIGN = "org_design"
 
 
 class WorkerStatus(StrEnum):

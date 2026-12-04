@@ -36,6 +36,7 @@ KIND_JA = {
     "maintenance_audit": "保守資料点検",
     "head_brief": "部長所見",
     "attendance_review": "招集見直し",
+    "org_design": "組織設計",
 }
 
 ROLE_JA = {
@@ -66,6 +67,8 @@ ROLE_JA = {
     "quality_auditor": "品質監査",
     "judge": "判定",
     "secretary": "秘書",
+    "org_designer": "組織設計担当",
+    "document_reviewer": "資料レビュー",
     "qa_director": "品質保証部長",
     "sales_director": "営業部長",
     "marketing_director": "マーケティング部長",
@@ -94,6 +97,12 @@ def kind_ja(value: str | None) -> str:
 def role_ja(value: str | None) -> str:
     if not value:
         return "-"
+    if str(value) not in ROLE_JA:
+        from ai_company import dynamic_registry
+
+        dyn = dynamic_registry.get_role(str(value))
+        if dyn is not None:
+            return dyn.title_ja
     return ROLE_JA.get(str(value), str(value))
 
 

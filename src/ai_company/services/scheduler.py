@@ -341,10 +341,13 @@ def run_once(
 
     from ai_company.services.closure_loops import maybe_spawn_closure_loop
     from ai_company.services.department_orders import release_stuck_design_gates
+    from ai_company.services.org_design import settle_stalled_org_designs
 
     for proj in session.scalars(
         select(Project).where(Project.status == ProjectStatus.ACTIVE)
     ).all():
+        # 起動できない組織設計は固定テンプレートへ戻す（案件を止めない）
+        settle_stalled_org_designs(session, project_id=proj.id, config=cfg)
         # 起動できない部長所見・部門作業が、開発部の設計を永久に待たせないようにする
         release_stuck_design_gates(session, project_id=proj.id, config=cfg)
         maybe_spawn_closure_loop(session, project_id=proj.id, config=cfg)

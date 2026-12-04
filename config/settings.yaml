@@ -73,6 +73,34 @@ meeting_resolutions:
 # 部長ロールの読み取り専用プロファイル（code.read / validation.read / project.report）は
 # config/permissions.yaml に同梱済み（社長承認 2026-11-18）。オンにすると Goal が部長のプロンプトにも送られる。
 # プロファイルが無い部長は起票せず、その部はテンプレートの Work Order にフォールバックする。
+# 動的組織（17_DYNAMIC_ORGANIZATION.md）: 依頼ごとに部・課・担当者を立ち上げる。
+# 秘書室／企画課の組織設計 Worker（kind=org_design, 読み取り専用）が設計し、秘書が検証して登録する。
+# 不合格・失敗・リトライ上限では固定テンプレート（重役会議）で起票する。mock は常に固定テンプレート。
+org_design:
+  enabled: true                 # 2026-12-04 社長方針（会社組織そのものを AI で作る）
+  role: org_designer
+  estimated_cost: 0.1
+  max_retries: 1
+  max_wait_cycles: 3
+  # 秘書が新しい役割に与えてよい権限の上限（社長が管理）。ここに無い権限は付かない。
+  # 外部送信・公開・本番反映・課金・認証情報・安全機能の無効化などは入れないこと。
+  permission_ceiling:
+    - code.read
+    - code.edit
+    - code.commit
+    - test.execute
+    - shell.safe
+    - validation.read
+    - project.report
+  limits:
+    max_departments: 4
+    max_sections_per_department: 3
+    max_roles_per_section: 3
+    max_roles_total: 10
+    max_workflow_tasks: 12
+    max_instructions_chars: 1500
+  history_hints: 3              # 過去の案件の組織の記録を何件、設計の参考に渡すか
+
 executive_meeting:
   # 会議の「社長への確認事項」（価格・法務の最終確認・本番体制など）が未回答のうちは、
   # 自問まで終わってもリリース可にしない（進行フェーズ awaiting_decision）。

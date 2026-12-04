@@ -127,13 +127,13 @@ def test_schema_version_bumps_from_3_to_current(tmp_path: Path) -> None:
         session.add(SchemaVersion(version=3, application_version="0.1.0"))
         session.commit()
     with factory() as session:
-        assert ensure_schema_version(session) == SCHEMA_VERSION == 4
+        assert ensure_schema_version(session) == SCHEMA_VERSION == 5
         session.commit()
     with factory() as session:
         versions = sorted(v.version for v in session.query(SchemaVersion).all())
-        assert versions == [3, 4]
+        assert versions == [3, 5]
         # second call does not add another row
-        assert ensure_schema_version(session) == 4
+        assert ensure_schema_version(session) == 5
         session.commit()
         assert session.query(SchemaVersion).count() == 2
     engine.dispose()

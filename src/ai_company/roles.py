@@ -39,6 +39,13 @@ ROLES: dict[str, RoleDef] = {
         reports_to="secretary",
         handles="スコープ・依存・優先度・遅延リスクの点検と是正タスク起票",
     ),
+    "org_designer": RoleDef(
+        id="org_designer",
+        title_ja="組織設計担当",
+        layer="specialist",
+        reports_to="secretary",
+        handles="依頼ごとに必要な部・課・担当者とワークフローを設計（秘書が検証して立ち上げる）",
+    ),
     "engineering_manager": RoleDef(
         id="engineering_manager",
         title_ja="実装マネージャー",
@@ -141,6 +148,13 @@ ROLES: dict[str, RoleDef] = {
         layer="specialist",
         reports_to="judge",
         handles="実装ゲート検証（緑≠正しい。妥当性は test_auditor）",
+    ),
+    "document_reviewer": RoleDef(
+        id="document_reviewer",
+        title_ja="資料レビュー",
+        layer="specialist",
+        reports_to="judge",
+        handles="資料・調査など文書成果物の正確性・網羅性・読み手への適合の検証",
     ),
     "spec_reviewer": RoleDef(
         id="spec_reviewer",
@@ -268,6 +282,18 @@ LAYER_JA = {
 def role_def(role_id: str) -> RoleDef:
     if role_id in ROLES:
         return ROLES[role_id]
+    from ai_company import dynamic_registry
+
+    dyn = dynamic_registry.get_role(role_id)
+    if dyn is not None:
+        # 案件ごとに立ち上げた役割（動的組織）: 担当 → その部の部長 → 社長
+        return RoleDef(
+            id=dyn.id,
+            title_ja=dyn.title_ja,
+            layer=dyn.layer,
+            reports_to=dyn.reports_to,
+            handles=dyn.handles,
+        )
     return RoleDef(
         id=role_id,
         title_ja=role_ja(role_id),

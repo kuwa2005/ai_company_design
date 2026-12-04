@@ -60,6 +60,8 @@ _READ_ONLY_KINDS = frozenset(
         "head_brief",
         # 招集見直し: 判断（JSON）のみ
         "attendance_review",
+        # 組織設計: 設計（JSON）のみ。組織の登録とタスク起票は秘書が検証してから行う
+        "org_design",
     }
 )
 
@@ -82,6 +84,17 @@ def _profiles(config: AppConfig) -> dict[str, Any]:
 def permissions_for_role(config: AppConfig, role: str) -> set[str]:
     profiles = _profiles(config)
     profile = profiles.get(role)
+    if profile is None:
+        from ai_company import dynamic_registry
+
+        dyn = dynamic_registry.get_role(role)
+        if dyn is not None:
+            # 動的組織の役割: 保存した権限を、いまの権限の上限（社長が管理）で絞る。
+            # 上限が後から狭められたら、既存の役割にもすぐ効く。
+            if dyn.dissolved:
+                return set()
+            ceiling = set(config.settings.org_design.permission_ceiling)
+            return set(dyn.permissions) & ceiling - {"*"}
     if profile is None:
         # Exact aliases only — undefined roles deny by default (P0-3)
         aliases = {
@@ -132,6 +145,7 @@ def infer_dispatch_action(task: Task) -> str:
         "department_work",
         "head_brief",
         "attendance_review",
+        "org_design",
     } or kind.endswith("_audit"):
         return "code.read"
     return "code.edit"

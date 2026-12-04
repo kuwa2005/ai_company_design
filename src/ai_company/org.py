@@ -68,6 +68,12 @@ DEPARTMENTS: tuple[Department, ...] = (
                 member_roles=("completeness_auditor",),
                 handles="実装キュー空後の残件の再発見",
             ),
+            Section(
+                id="planning",
+                name_ja="企画課",
+                member_roles=("org_designer",),
+                handles="依頼ごとに必要な部・課・担当者とワークフローを設計（動的組織）",
+            ),
         ),
     ),
     Department(
@@ -118,9 +124,10 @@ DEPARTMENTS: tuple[Department, ...] = (
                     "security_reviewer",
                     "edge_case_reviewer",
                     "architecture_reviewer",
+                    "document_reviewer",
                     "reviewer",
                 ),
-                handles="テスト・仕様・セキュリティ・境界条件・設計の独立検証（実装部門から独立）",
+                handles="テスト・仕様・セキュリティ・境界条件・設計・資料の独立検証（作業部門から独立）",
             ),
             Section(
                 id="judgement",
@@ -319,15 +326,50 @@ def summon_hits(dept: Department, goal: str) -> list[str]:
     return hits
 
 
+def _dynamic_department(dept_id: str) -> Department | None:
+    """A department stood up for one project (動的組織), as a ``Department``."""
+    from ai_company import dynamic_registry
+
+    dyn = dynamic_registry.get_department(dept_id)
+    if dyn is None:
+        return None
+    return Department(
+        id=dyn.id,
+        name_ja=dyn.name_ja,
+        head_role=dyn.head_role,
+        mission=dyn.mission,
+        sections=tuple(
+            Section(
+                id=s.id, name_ja=s.name_ja, member_roles=s.member_roles, handles=s.handles
+            )
+            for s in dyn.sections
+        ),
+    )
+
+
 def department_by_id(dept_id: str) -> Department:
     for dept in DEPARTMENTS:
         if dept.id == dept_id:
             return dept
+    dyn = _dynamic_department(dept_id)
+    if dyn is not None:
+        return dyn
     raise KeyError(dept_id)
 
 
 def home_of_role(role_id: str) -> tuple[Department, Section | None] | None:
     """First department/section a role belongs to (heads map to their dept)."""
+    from ai_company import dynamic_registry
+
+    dyn_role = dynamic_registry.get_role(role_id)
+    if dyn_role is not None:
+        dyn_dept = _dynamic_department(dyn_role.department_id)
+        if dyn_dept is not None:
+            if dyn_role.section_id is None:
+                return dyn_dept, None
+            for section in dyn_dept.sections:
+                if section.id == dyn_role.section_id:
+                    return dyn_dept, section
     for dept in DEPARTMENTS:
         if dept.head_role == role_id:
             return dept, None

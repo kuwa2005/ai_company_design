@@ -1,0 +1,167 @@
+# 17. 動的組織（依頼ごとに部・課・担当者を立ち上げる）
+
+2026-12-04 社長方針: 「目標は会社組織そのものを AI で作ること」。
+社長の指示が秘書に渡り、必要な部・課・担当者が立ち上がり、それぞれの役割によって
+ワークフローが回る。
+
+## 1. 社長判断（2026-12-04）
+
+| 論点 | 決定 |
+|---|---|
+| 常設の部 | **秘書室**（社長窓口・計画・進行）と **品質保証部**（独立検証・判定）だけ。品質保証部の課の構成は依頼ごとに変えてよい |
+| それ以外の部・課・担当者 | 依頼ごとに秘書（組織設計 Worker）が設計し、秘書側の検証を通ったものを立ち上げる |
+| 新しい役割の権限 | 秘書の権限で作ってよい（社長承認不要）。ただし社長が設定ファイルで管理する**権限の上限**の中だけ |
+| 組織の寿命 | 案件ごとに解散する。構成と結果は記録し、次の依頼で秘書が参考にする |
+| 実行前の確認 | 自動で開始し、議事録で報告する。よほどのことがない限り秘書が代行して承認する |
+
+## 2. なぜ品質保証部を常設にするか
+
+組織設計を AI（秘書）に任せると、検証役の置き方も AI が決めることになる。
+早く終わらせたいときに検証を軽くしたり、作る人と同じ系列に検証役を置いたりすると、
+「自分で作って自分で合格」になる。独立検証ゲート（自己申告で DONE にしない）を、
+秘書が毎回設計する組織の**外側**に固定しておくため、品質保証部は常設にする。
+
+## 3. 流れ
+
+```text
+社長: ai-company start "<依頼>"
+  → 秘書: 案件を作り、組織設計タスク（kind=org_design, 読み取り専用）を 1 件起票
+  → Queue → Scheduler（policy・lease）→ Cost Governor → 組織設計 Worker（秘書室／企画課）
+  → JSON（OrgPlan: 成果物の種類・部・課・役割・ワークフロー）
+  → 秘書側の厳格検証（validate_org_plan）
+      ├ 合格 → 組織を案件に登録（DB）→ 議事録 → ワークフローのタスクを起票
+      └ 不合格・解析不能・リトライ上限・停止 → 従来の固定テンプレート（重役会議）で起票
+  → 各担当 Worker が作業 → 品質保証部の独立検証・判定 → 自問ループ → リリース候補
+  → 案件完了で組織を解散し、構成と結果を記録（org_history）
+```
+
+秘書・会議は LLM を呼ばず Worker も起動しない（従来の不変条件のまま）。
+組織設計も Scheduler 経由の短命 Worker が行う。
+
+## 4. OrgPlan（組織設計 Worker の出力）
+
+```json
+{
+  "status": "completed",
+  "deliverable_type": "document",
+  "summary": "全5回の研修資料を作るため、研修企画部と教材制作部を立ち上げる",
+  "departments": [
+    {
+      "id": "training",
+      "name_ja": "研修企画部",
+      "mission": "研修全体の構成と各回の到達目標を決める",
+      "head": {"id": "training_director", "title_ja": "研修企画部長"},
+      "sections": [
+        {
+          "id": "curriculum",
+          "name_ja": "カリキュラム課",
+          "handles": "全5回の構成・到達目標・前提知識の整理",
+          "roles": [
+            {
+              "id": "curriculum_designer",
+              "title_ja": "カリキュラム設計担当",
+              "handles": "各回のテーマ・到達目標・演習の設計",
+              "instructions": "受講者は Claude で AI 秘書を作れる中級者。…",
+              "permissions": ["code.read", "code.edit", "code.commit"]
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "qa_sections": [
+    {"id": "material_review", "name_ja": "資料レビュー課", "handles": "受講者目線の分かりやすさ・正確性の確認"}
+  ],
+  "workflow": [
+    {
+      "key": "outline",
+      "title": "全5回の構成案",
+      "role": "curriculum_designer",
+      "objective": "…",
+      "acceptance_criteria": "docs/training/outline.md に各回の目標・内容・演習がある",
+      "deliverables": ["docs/training/outline.md"],
+      "depends_on": [],
+      "risk_level": "low"
+    }
+  ],
+  "closure_checks": ["completeness", "quality", "usability"],
+  "open_questions": [{"question": "受講者数と1回の時間は？", "decider": "president"}],
+  "confidence": 0.8
+}
+```
+
+## 5. 秘書側の検証（validate_org_plan）
+
+LLM の出力は信用しない。次をすべて満たしたときだけ採用する。
+
+- **識別子**: 英小文字・数字・`_` のみ、長さ上限あり。常設の部（`secretariat`・`quality_assurance`）や
+  既存の固定役割と同じ id は使えない（なりすまし防止）。案件内で一意。
+- **件数の上限**: 部・課・役割・ワークフローのタスク数（`org_design.limits`）。
+- **報告経路**: 担当 → 部長 → 社長。各役割は必ずどこかの課に属し、各部には部長がいる。
+- **権限**: 各役割の権限は `config/settings.yaml` の `org_design.permission_ceiling` の部分集合。
+  上限外（外部送信・公開・本番反映・課金・認証情報・安全機能の無効化 など）が 1 つでもあれば、その役割は不採用。
+- **独立検証**: ワークフローの各作業タスクは常設の品質保証部が検証・判定する（作業役は検証役を兼ねられない）。
+  品質保証部の課は追加できるが、検証の要否を外すことはできない。
+- **ワークフロー**: 依存は案件内の key だけ、循環なし、各タスクの役割は計画内に存在する。
+- **成果物**: パスは案件の作業フォルダ内の相対パスのみ（`..`・絶対パス禁止）。
+- **文章**: 名前・説明・指示文は伏せ字化（redact）して 1 行化・長さ上限。指示文は固定の共通指示の
+  **後ろ**に「役割の補足」として入るだけで、出力形式・完了条件・禁止事項を上書きできない。
+
+不採用が致命的（部長なし・作業タスクなし・解析不能など）なら案件全体を固定テンプレートへ戻す。
+役割単位の不採用（権限の上限外など）は、その役割とそれに依存するタスクだけを落として議事録に理由を残す。
+全部落ちたら固定テンプレートへ戻す。
+
+## 6. 権限の上限（config/settings.yaml の org_design・社長が管理）
+
+```yaml
+org_design:
+  permission_ceiling:   # 秘書が新しい役割に与えてよい権限
+    - code.read
+    - code.edit
+    - code.commit
+    - test.execute
+    - shell.safe
+    - validation.read
+    - project.report
+```
+
+ここに無い権限は、秘書が作る役割には付かない。上限の変更は社長が設定ファイルで行う。
+権限は実行のたびに「保存した権限 ∩ いまの上限」で判定するので、上限を狭めると既存の役割にもすぐ効く。
+部長（動的）は読み取り専用（code.read・validation.read・project.report）で、部下の失敗時の再計画だけを行う。
+
+## 7. 保存（DB）
+
+- `org_units`: 案件ごとの部・課（project_id, unit_id, kind=department|section, parent, name_ja, mission/handles, head_role, dissolved_at）
+- `org_roles`: 案件ごとの役割（project_id, role_id, title_ja, unit, reports_to, handles, instructions, permissions(JSON)）
+- 役割の参照（権限・指示文・日本語名・上申先）は、固定のカタログ → 案件の動的組織の順で引く。
+- 案件完了で `dissolved_at` を入れ、`org_history` に構成と結果（タスク数・PASS 数・差し戻し数）を記録する。
+  次の組織設計 Worker には直近の記録を参考として渡す。
+
+## 8. 模擬実行（mock）
+
+mock の組織設計は「固定テンプレートと同じ」を返す（= フォールバックと同じ結果）。
+mock での動作は従来どおりで、既存のテストはそのまま通る。
+
+## 9. 段階
+
+| 段階 | 内容 |
+|---|---|
+| A（0.2.0 で実装） | org_design タスク・OrgPlan・秘書検証・DB 保存・権限の上限・動的役割の参照（権限／指示文／名前／上申）・ワークフロー起票・フォールバック・解散と記録・成果物の種類に応じた受け入れ条件 |
+| B | 自問ループを案件の組織に合わせる（存在しない部の点検はしない）、品質保証部の課の可変化 |
+| C | 実績記録からの組織設計の改善、Web UI での組織図表示 |
+
+## 10. 実装メモ（段階 A）
+
+| 部品 | 場所 |
+|---|---|
+| 組織設計タスク・検証・適用・フォールバック | `src/ai_company/services/org_design.py` |
+| 保存・解散・記録・組織図 | `src/ai_company/services/dynamic_org.py`（`org_units` / `org_roles` / `org_history`） |
+| セッション無しの参照（名前・上申先・部/課・権限・指示文） | `src/ai_company/dynamic_registry.py`（セッションを開くたびに DB から更新） |
+| 出力の解析 | `result_parser.parse_org_design_result` |
+| 指示文 | `prompts/org_designer.md`（組織設計）、`prompts/dynamic_role.md`（立ち上げた担当の共通ルール）、`prompts/document_reviewer.md`（資料レビュー） |
+| 資料の検証 | `deliverable_type` が document / research の作業は品質保証部の資料レビュー（`document`）、mixed はコードの検証に資料レビューを追加 |
+| 差し戻し | 判定で REJECT された作業の修正は、同じ動的な担当が行う（成果物の条件も引き継ぐ） |
+| 表示 | `ai-company org --project <案件ID>`、議事録 `<data>/meetings/<案件ID>_org_design.md`、リリース候補の「組織」節 |
+
+未対応（段階 B 以降）: 自問ループを案件の組織に合わせる（今は固定の点検が全部回る）、品質保証部の課の可変化、
+解散後に社長の回答で案件が再開したときの動的な役割の扱い（解散済みの役割は権限なしになる）。

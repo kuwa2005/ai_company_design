@@ -150,6 +150,8 @@ def run_cursor_worker(
         parse_kind = "judge"
     elif task.kind in {TaskKind.REPLAN, "replan"}:
         parse_kind = "supervisor"
+    elif task.kind in {TaskKind.ORG_DESIGN, "org_design"}:
+        parse_kind = "org"
     elif task.kind in {TaskKind.HEAD_BRIEF, "head_brief"}:
         parse_kind = "head"
     elif task.kind in {TaskKind.ATTENDANCE_REVIEW, "attendance_review"}:

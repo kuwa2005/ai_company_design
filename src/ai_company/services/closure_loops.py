@@ -351,6 +351,11 @@ def maybe_spawn_closure_loop(
     settle_stalled_attendance_reviews(session, project_id=project_id, config=cfg)
     # 停止した部長所見はテンプレートへ戻して閉じる（リリースを止めない）
     settle_stalled_head_briefs(session, project_id=project_id, config=cfg)
+    from ai_company.services.org_design import open_org_designs
+
+    if open_org_designs(session, project_id):
+        # 組織設計が終わらないと、立ち上げる組織の作業が起票されない
+        return None
     if open_attendance_reviews(session, project_id):
         # 招集見直しが終わらないと、追加招集した部の作業が起票されない
         return None

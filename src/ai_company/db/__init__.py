@@ -156,6 +156,10 @@ def reset_engine() -> None:
         _engine.dispose()
     _engine = None
     _SessionLocal = None
+    # Another DB may be opened next: forget the previous DB's dynamic org.
+    from ai_company import dynamic_registry
+
+    dynamic_registry.clear()
 
 
 def init_db(url: str | None = None) -> Engine:
@@ -187,6 +191,7 @@ def session_scope(engine: Engine | None = None) -> Iterator[Session]:
             get_engine()
         assert _SessionLocal is not None
         session = _SessionLocal()
+    _refresh_dynamic_org(session)
     try:
         yield session
         session.commit()
@@ -201,4 +206,13 @@ def get_session() -> Session:
     if _SessionLocal is None:
         get_engine()
     assert _SessionLocal is not None
-    return _SessionLocal()
+    session = _SessionLocal()
+    _refresh_dynamic_org(session)
+    return session
+
+
+def _refresh_dynamic_org(session: Session) -> None:
+    """Mirror the per-project org (org_units / org_roles) for session-less lookups."""
+    from ai_company.services.dynamic_org import load_registry
+
+    load_registry(session)

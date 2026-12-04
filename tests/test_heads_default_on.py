@@ -63,13 +63,19 @@ def test_shipped_defaults_complete_saas_goal_within_hourly_cap(
     assert load_config().budget.budget.hourly.max_runs == 60
 
     result = start_goal(db_session, SAAS_GOAL)
-    assert result.head_brief_tasks, result.head_brief_skipped
-    assert not result.head_brief_skipped
+    # 既定オンの組織設計（2026-12-04）: mock は固定テンプレートへ戻り、部長所見が起票される
+    assert result.org_design_task is not None
 
     # 社長への確認事項（価格・法務・本番体制）に回答してから完了まで流す
     auto = run_until_released(
         db_session, result.project.id, max_cycles=300, runner="mock", mock_succeed=True
     )
+    briefs = db_session.scalars(
+        select(Task).where(
+            Task.project_id == result.project.id, Task.kind == TaskKind.HEAD_BRIEF
+        )
+    ).all()
+    assert briefs, "head briefs should be filed by the template fallback"
     assert auto.budget_wait is None
     assert auto.release_candidate_id is not None, auto.stopped_reason
     docs = sorted(p.relative_to(tmp_env).as_posix() for p in (tmp_env / "docs").rglob("*.md"))

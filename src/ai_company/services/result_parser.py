@@ -572,8 +572,198 @@ def parse_attendance_review_result(stdout: str) -> ParsedResult:
     return ParsedResult(ok=True, result=normalized, error=None)
 
 
+# --- OrgPlan (組織設計) -------------------------------------------------------
+
+ORG_PLAN_LIMITS = {
+    "summary": 600,
+    "name": 60,
+    "text": 400,
+    "instructions": 1500,
+    "objective": 1500,
+    "acceptance": 600,
+    "title": 80,
+    "departments": 8,
+    "sections": 6,
+    "roles": 6,
+    "workflow": 30,
+    "permissions": 12,
+    "deliverables": 5,
+    "depends_on": 8,
+    "open_questions": 3,
+}
+_ORG_STATUSES = frozenset({"completed", "template"})
+ORG_DELIVERABLE_TYPES = frozenset({"software", "document", "research", "mixed", "other"})
+
+
+def _org_str(value: Any, limit: int) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    return value.strip()[:limit]
+
+
+def _org_role(raw: Any) -> dict[str, Any] | None:
+    lim = ORG_PLAN_LIMITS
+    if not isinstance(raw, dict):
+        return None
+    rid = _org_str(raw.get("id"), 64)
+    title = _org_str(raw.get("title_ja"), lim["name"])
+    if rid is None or title is None:
+        return None
+    perms = raw.get("permissions")
+    if not isinstance(perms, list) or not all(isinstance(p, str) for p in perms):
+        return None
+    return {
+        "id": rid,
+        "title_ja": title,
+        "handles": str(raw.get("handles") or "")[: lim["text"]],
+        "instructions": str(raw.get("instructions") or "")[: lim["instructions"]],
+        "permissions": [p.strip() for p in perms][: lim["permissions"]],
+    }
+
+
+def parse_org_design_result(stdout: str) -> ParsedResult:
+    """Parse the org-design worker's OrgPlan JSON. Fail closed on shape errors.
+
+    Structure/type errors make the plan unparseable (→ fixed template). Lengths
+    and list sizes are clamped. Ids, permissions, the reporting line, the
+    workflow graph and the caps are checked by ``org_design.validate_org_plan``.
+    ``status: "template"`` means "use the fixed template" (the mock answers so).
+    """
+    lim = ORG_PLAN_LIMITS
+    data = _try_load(stdout)
+    if data is None:
+        return ParsedResult(ok=False, result=None, error="unparseable_or_missing_json")
+    status = str(data.get("status") or "").lower()
+    if status not in _ORG_STATUSES:
+        return ParsedResult(ok=False, result=data, error=f"invalid_status:{_err_val(status)}")
+    conf_raw = data.get("confidence", 0.5)
+    if isinstance(conf_raw, bool) or not isinstance(conf_raw, (int, float)):
+        return ParsedResult(ok=False, result=data, error="invalid_confidence")
+    if status == "template":
+        return ParsedResult(
+            ok=True,
+            result={
+                "status": "template",
+                "summary": str(data.get("summary") or "")[: lim["summary"]],
+                "confidence": float(conf_raw),
+            },
+        )
+    dtype = str(data.get("deliverable_type") or "").lower()
+    if dtype not in ORG_DELIVERABLE_TYPES:
+        return ParsedResult(
+            ok=False, result=data, error=f"invalid_deliverable_type:{_err_val(dtype)}"
+        )
+    notes: list[str] = []
+    raw_depts = data.get("departments")
+    if not isinstance(raw_depts, list) or not raw_depts:
+        return ParsedResult(ok=False, result=data, error="invalid_departments")
+    if len(raw_depts) > lim["departments"]:
+        notes.append("departments_truncated")
+    departments: list[dict[str, Any]] = []
+    for raw in raw_depts[: lim["departments"]]:
+        if not isinstance(raw, dict):
+            return ParsedResult(ok=False, result=data, error="invalid_department")
+        did = _org_str(raw.get("id"), 64)
+        name = _org_str(raw.get("name_ja"), lim["name"])
+        head = raw.get("head")
+        if did is None or name is None or not isinstance(head, dict):
+            return ParsedResult(ok=False, result=data, error="invalid_department")
+        head_id = _org_str(head.get("id"), 64)
+        head_title = _org_str(head.get("title_ja"), lim["name"])
+        if head_id is None or head_title is None:
+            return ParsedResult(ok=False, result=data, error="invalid_department_head")
+        raw_sections = raw.get("sections")
+        if not isinstance(raw_sections, list):
+            return ParsedResult(ok=False, result=data, error="invalid_sections")
+        sections: list[dict[str, Any]] = []
+        for rs in raw_sections[: lim["sections"]]:
+            if not isinstance(rs, dict):
+                return ParsedResult(ok=False, result=data, error="invalid_section")
+            sid = _org_str(rs.get("id"), 64)
+            sname = _org_str(rs.get("name_ja"), lim["name"])
+            raw_roles = rs.get("roles")
+            if sid is None or sname is None or not isinstance(raw_roles, list):
+                return ParsedResult(ok=False, result=data, error="invalid_section")
+            roles = []
+            for rr in raw_roles[: lim["roles"]]:
+                role = _org_role(rr)
+                if role is None:
+                    return ParsedResult(ok=False, result=data, error="invalid_role")
+                roles.append(role)
+            sections.append(
+                {
+                    "id": sid,
+                    "name_ja": sname,
+                    "handles": str(rs.get("handles") or "")[: lim["text"]],
+                    "roles": roles,
+                }
+            )
+        departments.append(
+            {
+                "id": did,
+                "name_ja": name,
+                "mission": str(raw.get("mission") or "")[: lim["text"]],
+                "head": {"id": head_id, "title_ja": head_title},
+                "sections": sections,
+            }
+        )
+    raw_flow = data.get("workflow")
+    if not isinstance(raw_flow, list) or not raw_flow:
+        return ParsedResult(ok=False, result=data, error="invalid_workflow")
+    if len(raw_flow) > lim["workflow"]:
+        notes.append("workflow_truncated")
+    workflow: list[dict[str, Any]] = []
+    for raw in raw_flow[: lim["workflow"]]:
+        if not isinstance(raw, dict):
+            return ParsedResult(ok=False, result=data, error="invalid_workflow_item")
+        key = _org_str(raw.get("key"), 64)
+        title = _org_str(raw.get("title"), lim["title"])
+        role_ref = _org_str(raw.get("role"), 64)
+        objective = _org_str(raw.get("objective"), lim["objective"])
+        acceptance = _org_str(raw.get("acceptance_criteria"), lim["acceptance"])
+        if None in (key, title, role_ref, objective, acceptance):
+            return ParsedResult(ok=False, result=data, error="invalid_workflow_item")
+        deps = _str_list(raw.get("depends_on"), max_items=lim["depends_on"], max_len=64)
+        files = _str_list(raw.get("deliverables"), max_items=lim["deliverables"], max_len=200)
+        if deps is None or files is None:
+            return ParsedResult(ok=False, result=data, error="invalid_workflow_item")
+        workflow.append(
+            {
+                "key": key,
+                "title": title,
+                "role": role_ref,
+                "objective": objective,
+                "acceptance_criteria": acceptance,
+                "depends_on": deps,
+                "deliverables": files,
+                "risk_level": str(raw.get("risk_level") or "medium").lower()[:16],
+            }
+        )
+    questions: list[dict[str, str]] = []
+    raw_q = data.get("open_questions") or []
+    if not isinstance(raw_q, list):
+        return ParsedResult(ok=False, result=data, error="invalid_open_questions")
+    for q in raw_q[: lim["open_questions"]]:
+        if isinstance(q, dict) and isinstance(q.get("question"), str) and q["question"].strip():
+            decider = "president" if q.get("decider") == "president" else "specialist"
+            questions.append({"question": q["question"][:200], "decider": decider})
+    return ParsedResult(
+        ok=True,
+        result={
+            "status": "completed",
+            "deliverable_type": dtype,
+            "summary": str(data.get("summary") or "")[: lim["summary"]],
+            "departments": departments,
+            "workflow": workflow,
+            "open_questions": questions,
+            "confidence": max(0.0, min(1.0, float(conf_raw))),
+            "notes": notes,
+        },
+    )
+
+
 RoleParseKind = Literal[
-    "coding", "reviewer", "judge", "supervisor", "head", "attendance", "closure"
+    "coding", "reviewer", "judge", "supervisor", "head", "attendance", "closure", "org"
 ]
 
 _CLOSURE_VERDICTS = frozenset({"CLEAR", "GAPS"})
@@ -635,6 +825,8 @@ def parse_closure_result(stdout: str) -> ParsedResult:
 
 
 def parse_for_kind(stdout: str, kind: RoleParseKind) -> ParsedResult:
+    if kind == "org":
+        return parse_org_design_result(stdout)
     if kind == "head":
         return parse_head_brief_result(stdout)
     if kind == "attendance":
