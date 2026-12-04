@@ -260,6 +260,7 @@ class SecretaryConsole:
     def _request(self, goal: str) -> None:
         self.say(f"秘書: 「{goal}」を新しい依頼として承ります。")
         goal = self._intake(goal)
+        self._estimate(goal)
         if not self.confirm("秘書: 始めてよろしいですか？"):
             self.say("秘書: 取りやめました。")
             return
@@ -297,6 +298,17 @@ class SecretaryConsole:
         for q, a in answers:
             self.say(f"  - {q.label}: {a}")
         return final
+
+    def _estimate(self, goal: str) -> None:
+        from ai_company.db import session_scope
+        from ai_company.services.estimate import estimate_request
+
+        if self.runner == "mock":
+            return  # 模擬実行は数秒で終わる（見積りは実 Cursor の目安）
+        with session_scope() as session:
+            est = estimate_request(session, goal)
+        for line in est.lines():
+            self.say(f"秘書: {line}")
 
     def _resume(self, st: _State) -> None:
         if st.project_id is None or st.project_status != "ACTIVE":

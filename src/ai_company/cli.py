@@ -1267,6 +1267,19 @@ def report_cmd() -> None:
     console.print(f"日報に保存しました: {path}", markup=False)
 
 
+def estimate_cmd(
+    goal: str = typer.Argument(..., help="依頼文（何も起動しません）"),
+) -> None:
+    """依頼の見積り: Worker の起動回数・所要時間の目安と、上限に届くか（何も起動しない）."""
+    from ai_company.services.estimate import estimate_request
+
+    with session_scope() as session:
+        est = estimate_request(session, goal)
+    console.print("\n".join(est.lines()), markup=False)
+
+
+for _name in ("見積り", "estimate"):
+    app.command(_name)(estimate_cmd)
 for _name in ("報告", "report"):
     app.command(_name)(report_cmd)
 for _name in ("書き出し", "export"):
