@@ -79,7 +79,7 @@ def test_console_priority(
     answers = iter(["優先", "3", "1", "終了"])
     sc.run_console(runner="mock", input_fn=lambda _p: next(answers))
     out = capsys.readouterr().out
-    assert "案件の優先度を決める" in out
+    assert "その他（" in out
     assert "「社内向けの勤怠集計CLIツールを作る」を至急にしました" in out
     # 至急にした案件が既定の案件になる
     assert "案件「社内向けの勤怠集計CLIツールを作る」は進行中です（作業中、至急" in out

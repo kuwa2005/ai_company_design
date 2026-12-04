@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
 from ai_company import secretary_console as sc
@@ -137,3 +138,24 @@ def test_no_args_opens_the_console(tmp_env: Path, monkeypatch: pytest.MonkeyPatc
     out = CliRunner().invoke(app, [])
     assert out.exit_code == 0, out.output
     assert opened == [True]
+
+
+def test_more_menu_groups_secondary_items(
+    tmp_env: Path, db_session: Session, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from ai_company.services.secretary import start_goal
+
+    start_goal(db_session, GOAL)
+    db_session.commit()
+    console = sc.SecretaryConsole(runner="mock", input_fn=lambda _p: "終了")
+    menu = console._menu(console._state())
+    actions = [a for a, _ in menu.items]
+    assert "more" in actions and "rules" not in actions and "report" not in actions
+    more = [a for a, _ in menu.more]
+    assert {"report", "rules", "performance"} <= set(more)
+    number = actions.index("more") + 1
+    rules_at = more.index("rules") + 1
+    answers = iter([str(number), str(rules_at), "3", str(number), "", "終了"])
+    sc.run_console(runner="mock", input_fn=lambda _p: next(answers))
+    out = capsys.readouterr().out
+    assert "会社の決まりです" in out  # その他 → 決まり

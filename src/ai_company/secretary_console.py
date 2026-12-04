@@ -25,6 +25,16 @@ _APPROVAL_WORDS: tuple[str, ...] = ("承認", "approval")
 _ORG_WORDS: tuple[str, ...] = ("組織", "org")
 _DIRECTIVE_PREFIXES: tuple[str, ...] = ("指示 ", "指示　", "指示:", "指示：", "追加指示")
 _DIRECTIVE_WORDS: tuple[str, ...] = ("指示", "instruct")
+# 「その他」にまとめる用件と、その短い名前（言葉での指定はメニューに無くても効く）
+_SECONDARY: dict[str, str] = {
+    "org": "組織",
+    "report": "報告",
+    "history": "過去の教訓",
+    "performance": "業績",
+    "rules": "決まり",
+    "priority": "優先度",
+    "switch": "切り替え",
+}
 _RESUME_ALL_WORDS: tuple[str, ...] = ("全部", "全案件を進", "まとめて", "すべて進", "resume all")
 _PRIORITY_WORDS: tuple[str, ...] = ("優先", "至急", "後回し", "priority")
 _RULES_WORDS: tuple[str, ...] = ("決まり", "ルール", "方針", "規程", "rules")
@@ -59,6 +69,7 @@ class _State:
 @dataclass
 class _Menu:
     items: list[tuple[str, str]] = field(default_factory=list)  # (action, label)
+    more: list[tuple[str, str]] = field(default_factory=list)  # 「その他」の中身
 
     def add(self, action: str, label: str) -> None:
         self.items.append((action, label))
@@ -176,6 +187,14 @@ class SecretaryConsole:
             menu.add("switch", f"案件を切り替える（進行中 {len(st.active_projects)} 件）")
             menu.add("resume_all", f"進行中の全案件を順に進める（{len(st.active_projects)} 件）")
             menu.add("priority", "案件の優先度を決める（至急・通常・後回し）")
+        # 日々の用件（進める・答える・受け取る）以外が多いときは「その他」にまとめる
+        secondary = [item for item in menu.items if item[0] in _SECONDARY]
+        if len(secondary) > 2:
+            menu.items = [item for item in menu.items if item[0] not in _SECONDARY]
+            menu.more = secondary
+            names = "・".join(_SECONDARY[a] for a, _ in secondary[:4])
+            tail = " など" if len(secondary) > 4 else ""
+            menu.add("more", f"その他（{names}{tail}）")
         menu.add("quit", "終了")
         return menu
 
@@ -227,6 +246,9 @@ class SecretaryConsole:
                 self.say("秘書: 承知しました。また声をかけてください。")
                 return
             action = self._interpret(text, menu)
+            if action == "more":
+                action = self._more(menu)
+                text = ""
             if action is None:
                 continue
             if action == "quit":
@@ -239,6 +261,20 @@ class SecretaryConsole:
                 self.say("秘書: 中断しました（途中までの結果は保存されています）。")
             except typer.Exit:
                 pass
+
+    def _more(self, menu: _Menu) -> str | None:
+        for i, (_, label) in enumerate(menu.more, start=1):
+            self.say(f"  {i}) {label}")
+        raw = self.ask("秘書: どれにしますか？（番号、空のまま Enter で戻る） ").strip()
+        if not raw:
+            return None
+        if raw.isdigit() and 1 <= int(raw) <= len(menu.more):
+            return menu.more[int(raw) - 1][0]
+        for action, label in menu.more:
+            if raw in label or raw == _SECONDARY.get(action):
+                return action
+        self.say("秘書: その番号はありません。")
+        return None
 
     def _interpret(self, text: str, menu: _Menu) -> str | None:
         if not text:

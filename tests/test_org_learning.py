@@ -142,7 +142,7 @@ def test_history_command_and_console(
     answers = iter(["教訓", "終了"])
     sc.run_console(runner="mock", input_fn=lambda _p: next(answers))
     text = capsys.readouterr().out
-    assert "過去の組織と教訓を見る" in text
+    assert "過去の教訓" in text  # 「その他」の中にある
     assert "教訓を参考にします" in text
 
 

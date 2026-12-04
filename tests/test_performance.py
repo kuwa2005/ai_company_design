@@ -71,5 +71,5 @@ def test_performance_command_and_console(
     answers = iter(["業績", "終了"])
     sc.run_console(runner="mock", input_fn=lambda _p: next(answers))
     text = capsys.readouterr().out
-    assert "会社の業績を見る" in text
+    assert "業績" in text.split("その他（", 1)[1].split("）", 1)[0]
     assert "秘書: 会社の業績（直近 30 日に受けた案件）です。" in text
