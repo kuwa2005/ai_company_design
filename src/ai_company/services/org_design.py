@@ -78,7 +78,7 @@ CLOSURE_CHECK_JA = {
     "still_needed": "残件は本当に無いか",
     "project_health": "計画の健全性",
     "product_fit": "依頼の目的への適合",
-    "usability": "使い勝手・読みやすさ",
+    "usability": "使い勝手（読みやすさ）",
     "customer_success": "導入・定着",
     "it_operations": "運用・権限",
     "compliance": "法務・コンプライアンス",
@@ -812,6 +812,64 @@ def _applied_design(session: Session, project_id: str) -> dict[str, Any] | None:
         if data.get("org_applied"):
             return data
     return None
+
+
+_FALLBACK_JA = {
+    "mock": "模擬実行のため",
+    "designer_chose_template": "組織設計担当が固定の型を選んだため",
+    "stalled": "組織設計が時間内に終わらなかったため",
+    "stalled_waiting": "組織設計が時間内に終わらなかったため",
+    "retries_exhausted": "組織設計が失敗を繰り返したため",
+}
+
+
+def _fallback_ja(reason: str) -> str:
+    key = reason.split(":", 1)[0]
+    if key in _FALLBACK_JA:
+        return _FALLBACK_JA[key]
+    if key == "parse":
+        return "組織設計の結果が読めなかったため"
+    return "組織設計を採用できなかったため"
+
+
+def org_brief_lines(session: Session, project_id: str) -> list[str]:
+    """社長向けの組織の要約（どんな組織で進めているか・完了の定義）。組織設計の無い案件は空."""
+    from ai_company.services.dynamic_org import project_has_dynamic_org
+
+    tasks = _org_tasks(session, project_id)
+    if not tasks:
+        return []
+    data = _applied_design(session, project_id)
+    if data is None:
+        last = _constraints(tasks[-1])
+        if last.get("fallback_applied"):
+            why = _fallback_ja(str(last.get("fallback_reason") or ""))
+            return [f"組織: 固定の型（開発部・品質保証部など）で進めています（{why}）"]
+        if open_org_designs(session, project_id):
+            return ["組織: 秘書室／企画課が、この依頼に必要な組織を設計中です"]
+        return []
+    lines: list[str] = []
+    if project_has_dynamic_org(session, project_id):
+        depts = []
+        for d in dynamic_registry.departments_of_project(project_id):
+            secs = "・".join(sec.name_ja for sec in d.sections)
+            state = "（解散済み）" if d.dissolved else ""
+            depts.append(f"{d.name_ja}{state}" + (f"（{secs}）" if secs else ""))
+        if depts:
+            lines.append("組織: " + "、".join(depts) + " ＋ 品質保証部（常設）")
+        extra = dynamic_registry.extra_sections_of_project(project_id)
+        if extra:
+            lines.append(
+                "品質保証部に追加: " + "・".join(e.section.name_ja for e in extra)
+            )
+    checks = data.get("closure_checks")
+    if isinstance(checks, list) and checks:
+        order = list(CLOSURE_CHECK_JA)  # 会社の固定の点検順
+        ordered = sorted(
+            (str(c) for c in checks), key=lambda c: order.index(c) if c in order else 99
+        )
+        lines.append("完了の定義: " + "・".join(CLOSURE_CHECK_JA.get(c, c) for c in ordered))
+    return lines
 
 
 def project_closure_checks(session: Session, project_id: str) -> list[str] | None:

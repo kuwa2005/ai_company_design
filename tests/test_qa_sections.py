@@ -166,3 +166,28 @@ def test_mock_run_with_a_qa_section_reaches_release(
     focus = [r for r in reviews if r.review_type == "qa_focus_1"]
     assert focus and all(r.status == TaskStatus.DONE for r in focus)
     assert unit_label(focus[0].department_id, focus[0].section_id).startswith("品質保証部／")
+
+
+def test_status_and_console_show_the_org(
+    db_session: Session, org_on: Path  # noqa: F811
+) -> None:
+    from ai_company.services.status_report import human_summary
+
+    task = _apply(db_session, qa_sections=QA, closure_checks=["usability"])
+    text = human_summary(db_session, project_id=task.project_id)
+    assert "組織: 研修企画部（カリキュラム課・教材制作課） ＋ 品質保証部（常設）" in text
+    assert "品質保証部に追加: 受講者目線検証課" in text
+    assert "完了の定義: 残件は本当に無いか・使い勝手（読みやすさ）・品質（品質保証部）" in text
+
+
+def test_org_line_explains_the_fallback(
+    db_session: Session, org_on: Path  # noqa: F811
+) -> None:
+    task = _start(db_session)
+    assert od.org_brief_lines(db_session, task.project_id) == [
+        "組織: 秘書室／企画課が、この依頼に必要な組織を設計中です"
+    ]
+    od.fallback_org_design(db_session, task=task, reason="mock")
+    assert od.org_brief_lines(db_session, task.project_id) == [
+        "組織: 固定の型（開発部・品質保証部など）で進めています（模擬実行のため）"
+    ]

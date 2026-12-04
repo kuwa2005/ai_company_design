@@ -20,6 +20,12 @@ from ai_company.services.delivery_state import (
 from ai_company.services.meeting_questions import numbered_meeting_questions
 
 
+def _org_lines(session: Session, project_id: str) -> list[str]:
+    from ai_company.services.org_design import org_brief_lines
+
+    return org_brief_lines(session, project_id)
+
+
 def human_summary(session: Session, *, project_id: str | None = None) -> str:
     """人が読む状況要約（日本語）。"""
     from ai_company.ui_ja import status_ja
@@ -66,6 +72,7 @@ def human_summary(session: Session, *, project_id: str | None = None) -> str:
         f"目標: {project.goal if project else '-'}",
         f"状態: {status_ja(project.status if project else None)}",
         f"進行フェーズ: {phase_label}",
+        *(_org_lines(session, project.id) if project else []),
         "",
         "進捗:",
         f"  完了       {counts.get(TaskStatus.DONE, 0)}",

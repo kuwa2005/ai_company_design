@@ -39,6 +39,7 @@ class _State:
     pending_approvals: int = 0
     active_projects: list[tuple[str, str]] = field(default_factory=list)
     dynamic_org: bool = False
+    org_lines: list[str] = field(default_factory=list)
 
 
 @dataclass
@@ -89,6 +90,7 @@ class SecretaryConsole:
         from ai_company.services.dynamic_org import project_has_dynamic_org
         from ai_company.services.escalation import list_approvals
         from ai_company.services.meeting_questions import numbered_meeting_questions
+        from ai_company.services.org_design import org_brief_lines
 
         st = _State()
         with session_scope() as session:
@@ -112,6 +114,7 @@ class SecretaryConsole:
                 st.phase = str(project_delivery_phase(session, project) or "")
                 st.open_questions = numbered_meeting_questions(session, project.id)
                 st.dynamic_org = project_has_dynamic_org(session, project.id)
+                st.org_lines = org_brief_lines(session, project.id)
             st.pending_approvals = len(list_approvals(session, status="PENDING"))
         return st
 
@@ -157,6 +160,8 @@ class SecretaryConsole:
             menu = self._menu(st)
             self.say("")
             self.say(f"秘書: {self._describe(st)}")
+            for line in st.org_lines:
+                self.say(f"      {line}")
             self.say(
                 "秘書: 今日は何をしましょうか？"
                 if first

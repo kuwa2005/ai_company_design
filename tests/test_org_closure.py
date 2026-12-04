@@ -72,7 +72,7 @@ def test_checks_are_validated_and_the_mandatory_ones_kept(
     assert any("launch_party" in r for r in decision.rejected)
     assert od.project_closure_checks(db_session, task.project_id) == decision.closure_checks
     minutes = od.minutes_path(task.project_id).read_text(encoding="utf-8")
-    assert "完了の定義" in minutes and "使い勝手・読みやすさ" in minutes
+    assert "完了の定義" in minutes and "使い勝手（読みやすさ）" in minutes
 
 
 def test_only_the_chosen_checks_run_before_release(
