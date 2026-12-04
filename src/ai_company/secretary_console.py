@@ -27,6 +27,7 @@ _DIRECTIVE_PREFIXES: tuple[str, ...] = ("指示 ", "指示　", "指示:", "指�
 _DIRECTIVE_WORDS: tuple[str, ...] = ("指示", "instruct")
 _RESUME_ALL_WORDS: tuple[str, ...] = ("全部", "全案件を進", "まとめて", "すべて進", "resume all")
 _PRIORITY_WORDS: tuple[str, ...] = ("優先", "至急", "後回し", "priority")
+_RULES_WORDS: tuple[str, ...] = ("決まり", "ルール", "方針", "規程", "rules")
 _PERFORMANCE_WORDS: tuple[str, ...] = ("業績", "成績", "経営", "performance")
 _ACCEPT_WORDS: tuple[str, ...] = ("検収", "受け取", "受領", "accept")
 _CLOSE_WORDS: tuple[str, ...] = ("閉じる", "中止", "棚卸", "整理", "close")
@@ -170,6 +171,7 @@ class SecretaryConsole:
             menu.add("history", "過去の組織と教訓を見る")
         if st.project_id:
             menu.add("performance", "会社の業績を見る（直近 30 日）")
+        menu.add("rules", "会社の決まりを見る・決める")
         if len(st.active_projects) > 1:
             menu.add("switch", f"案件を切り替える（進行中 {len(st.active_projects)} 件）")
             menu.add("resume_all", f"進行中の全案件を順に進める（{len(st.active_projects)} 件）")
@@ -265,6 +267,7 @@ class SecretaryConsole:
                 (_ANSWER_WORDS, "answer"),
                 (_APPROVAL_WORDS, "approval"),
                 (_STATUS_WORDS, "status"),
+                (_RULES_WORDS, "rules"),
                 (_PERFORMANCE_WORDS, "performance"),
                 (_PRIORITY_WORDS, "priority"),
                 (_ACCEPT_WORDS, "accept"),
@@ -302,6 +305,8 @@ class SecretaryConsole:
             self._history()
         elif action == "stocktake":
             self._stocktake(st)
+        elif action == "rules":
+            self._rules()
         elif action == "performance":
             from ai_company.db import session_scope
             from ai_company.services.performance import build_performance
@@ -583,6 +588,38 @@ class SecretaryConsole:
             for line in history_report_lines(session, 5):
                 self.say(f"  {line}")
         self.say("秘書: 新しい依頼の組織設計では、似た依頼の教訓を参考にします。")
+
+    def _rules(self) -> None:
+        """会社の決まり（全案件共通の社長の方針）を見て、足す・外す."""
+        from ai_company.db import session_scope
+        from ai_company.services.house_rules import add_rule, remove_rule, rule_lines
+
+        with session_scope() as session:
+            lines = rule_lines(session)
+        self.say("秘書: 会社の決まりです（すべての案件の担当者への指示に載せます）。")
+        for line in lines:
+            self.say(f"  {line}")
+        self.say("  1) 決まりを足す  2) 決まりを外す  3) 戻る")
+        raw = self.ask("社長> ").strip()
+        try:
+            if raw in ("1", "足す", "追加"):
+                text = self.ask("決まり> ").strip()
+                if not text:
+                    self.say("秘書: 取りやめました。")
+                    return
+                with session_scope() as session:
+                    rule = add_rule(session, text)
+                self.say(f"秘書: 決まり #{rule.number} を追加しました。次の作業から効きます。")
+            elif raw in ("2", "外す", "削除"):
+                num = self.ask("秘書: 外す決まりの番号は？ ").strip().lstrip("#")
+                if not num.isdigit():
+                    self.say("秘書: 番号が分かりませんでした。")
+                    return
+                with session_scope() as session:
+                    gone = remove_rule(session, int(num))
+                self.say(f"秘書: 決まり #{gone.number} を外しました。")
+        except ValueError as exc:
+            self.say(f"秘書: {exc}")
 
     def _priority(self, st: _State) -> None:
         """進行中の案件の優先度を社長が決める（どれから進めるか）."""

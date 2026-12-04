@@ -1,3 +1,3 @@
 """AI Company — safe Cursor workforce orchestrator."""
 
-__version__ = "0.3.17"
+__version__ = "0.3.18"

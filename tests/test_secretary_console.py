@@ -36,7 +36,7 @@ def test_greets_and_asks_what_to_do(tmp_env: Path, capsys: pytest.CaptureFixture
     assert "秘書です" in out
     assert "今日は何をしましょうか？" in out
     assert "進行中の案件はありません" in out
-    assert "1) 終了" in out
+    assert "1) 会社の決まりを見る・決める" in out and "2) 終了" in out
 
 
 def test_free_text_becomes_a_request_after_confirmation(

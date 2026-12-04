@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "ai-company"
-version = "0.3.17"
+version = "0.3.18"
 description = "Safe Cursor Workforce Orchestrator: Queue + Scheduler + Cost Guard"
 readme = "README.md"
 requires-python = ">=3.12"

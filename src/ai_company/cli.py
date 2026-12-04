@@ -1412,6 +1412,31 @@ def performance_cmd(
             console.print(line, markup=False)
 
 
+def rules_cmd(
+    add: str | None = typer.Option(None, "--add", help="決まりを追加する（200 文字まで）"),
+    remove: int | None = typer.Option(None, "--remove", help="決まり #番号 を外す"),
+) -> None:
+    """会社の決まり（全案件の Worker への指示に載る社長の方針）を見る・追加する・外す."""
+    from ai_company.services.house_rules import add_rule, remove_rule, rule_lines
+
+    with session_scope() as session:
+        try:
+            if add is not None:
+                rule = add_rule(session, add)
+                console.print(f"決まり #{rule.number} を追加しました", markup=False)
+            if remove is not None:
+                gone = remove_rule(session, remove)
+                console.print(f"決まり #{gone.number} を外しました", markup=False)
+        except ValueError as exc:
+            console.print(str(exc), markup=False)
+            raise typer.Exit(code=2) from None
+        console.print("会社の決まり:", markup=False)
+        for line in rule_lines(session):
+            console.print(f"  {line}", markup=False)
+
+
+for _name in ("決まり", "rules"):
+    app.command(_name)(rules_cmd)
 for _name in ("業績", "performance"):
     app.command(_name)(performance_cmd)
 for _name in ("優先", "priority"):

@@ -301,6 +301,9 @@ Coding-style JSON with changed_files=[] is expected.
     from ai_company.services.decisions import president_decisions_context
 
     extra += president_decisions_context(session, task)
+    from ai_company.services.house_rules import house_rules_context
+
+    extra += house_rules_context(session)
 
     # R-4: the Goal / objective / constraints reach an external LLM. Redact every
     # task-derived value here (the role prompt itself is static and left as is).
