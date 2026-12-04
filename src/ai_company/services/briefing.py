@@ -155,7 +155,14 @@ def build_briefing(session: Session, *, since: datetime | None = None) -> Briefi
         if questions:
             first = _short(questions[0][1], 40)
             more = f" ほか {len(questions) - 1} 件" if len(questions) > 1 else ""
-            b.asks.append(f"「{names[p.id]}」の確認事項 #{questions[0][0]} {first}{more}")
+            from ai_company.services.precedents import find_precedent
+
+            hint = (
+                "（前例あり。「同じ」で前回と同じ回答）"
+                if find_precedent(session, p.id, questions[0][1])
+                else ""
+            )
+            b.asks.append(f"「{names[p.id]}」の確認事項 #{questions[0][0]} {first}{more}{hint}")
         phase = str(project_delivery_phase(session, p) or "")
         org = org_brief_lines(session, p.id)
         org_text = f" — {org[0]}" if org else ""

@@ -666,6 +666,13 @@ class SecretaryConsole:
             number = int(raw.lstrip("#"))
         question = dict(st.open_questions)[number]
         self.say(f"秘書: #{number} {question}")
+        from ai_company.db import session_scope
+        from ai_company.services.precedents import find_precedent
+
+        with session_scope() as session:
+            precedent = find_precedent(session, st.project_id, question)
+        if precedent is not None:
+            self.say(f"秘書: {precedent.line()}")
         answer = self.ask("回答> ")
         if not answer:
             self.say("秘書: 回答を取りやめました。")
@@ -1085,9 +1092,37 @@ def run_resume(project_id: str) -> str:
 
 
 def run_answer(number: int, answer: str, *, project_id: str | None) -> None:
+    """確認事項に答える。「同じ」は前例（ほかの案件の似た確認事項への回答）を使う."""
     from ai_company.cli import decide_cmd
+    from ai_company.services.precedents import is_same
 
+    if is_same(answer):
+        resolved = _precedent_answer(number, project_id)
+        if resolved is None:
+            typer.echo("前例が見つかりませんでした。回答を言葉でお願いします。")
+            return
+        answer = resolved
+        typer.echo(f"前例どおり「{_short(answer, 60)}」で回答します。")
     decide_cmd(number=number, answer=answer, project=project_id)
+
+
+def _precedent_answer(number: int, project_id: str | None) -> str | None:
+    from ai_company.db import session_scope
+    from ai_company.db.models import Project
+    from ai_company.services.meeting_questions import numbered_meeting_questions
+    from ai_company.services.precedents import find_precedent
+
+    with session_scope() as session:
+        pid = project_id or session.scalar(
+            select(Project.id).order_by(Project.created_at.desc()).limit(1)
+        )
+        if not pid:
+            return None
+        question = dict(numbered_meeting_questions(session, pid)).get(number)
+        if question is None:
+            return None
+        found = find_precedent(session, pid, question)
+        return found.answer if found else None
 
 
 def run_console(*, runner: str = "cursor", input_fn: InputFn = input) -> None:
