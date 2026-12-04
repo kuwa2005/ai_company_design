@@ -25,6 +25,7 @@ _APPROVAL_WORDS: tuple[str, ...] = ("承認", "approval")
 _ORG_WORDS: tuple[str, ...] = ("組織", "org")
 _DIRECTIVE_PREFIXES: tuple[str, ...] = ("指示 ", "指示　", "指示:", "指示：", "追加指示")
 _DIRECTIVE_WORDS: tuple[str, ...] = ("指示", "instruct")
+_RESUME_ALL_WORDS: tuple[str, ...] = ("全部", "全案件を進", "まとめて", "すべて進", "resume all")
 _ACCEPT_WORDS: tuple[str, ...] = ("検収", "受け取", "受領", "accept")
 _CLOSE_WORDS: tuple[str, ...] = ("閉じる", "中止", "棚卸", "整理", "close")
 _REPORT_WORDS: tuple[str, ...] = ("報告", "日報", "全案件", "まとめ", "report")
@@ -162,6 +163,7 @@ class SecretaryConsole:
             menu.add("history", "過去の組織と教訓を見る")
         if len(st.active_projects) > 1:
             menu.add("switch", f"案件を切り替える（進行中 {len(st.active_projects)} 件）")
+            menu.add("resume_all", f"進行中の全案件を順に進める（{len(st.active_projects)} 件）")
         menu.add("quit", "終了")
         return menu
 
@@ -245,6 +247,7 @@ class SecretaryConsole:
         if len(text) <= 12:
             # 短い言葉はメニューの言い換えとして読む（長い文章は依頼）
             for words, action in (
+                (_RESUME_ALL_WORDS, "resume_all"),
                 (_RESUME_WORDS, "resume"),
                 (_ANSWER_WORDS, "answer"),
                 (_APPROVAL_WORDS, "approval"),
@@ -284,6 +287,8 @@ class SecretaryConsole:
             self._history()
         elif action == "stocktake":
             self._stocktake(st)
+        elif action == "resume_all":
+            self._resume_all()
         elif action == "accept":
             self._accept(st)
         elif action == "directive":
@@ -341,6 +346,14 @@ class SecretaryConsole:
         for q, a in answers:
             self.say(f"  - {q.label}: {a}")
         return final
+
+    def _resume_all(self) -> None:
+        self.say("秘書: 進行中の案件を古い順に進めます（Ctrl+C で中断できます）。")
+        results = run_all_active(self.say)
+        if not results:
+            self.say("秘書: 進行中の案件はありません。")
+        for line in batch_summary_lines(results):
+            self.say(line)
 
     def _accept(self, st: _State) -> None:
         """リリース候補を社長が受け取る（検収）か、手直しを指示する."""
@@ -634,7 +647,71 @@ def latest_active_project() -> str | None:
         )
 
 
-def run_resume(project_id: str) -> None:
+# 全案件に効く止まり方（ほかの案件を進めても同じところで止まる）
+_BATCH_STOPPERS = frozenset({"budget_wait", "cursor_auth", "cursor_sandbox"})
+_BATCH_RESULT_JA = {
+    "all_implementation_done": "作業が終わりました",
+    "awaiting_decision": "社長の確認事項を待っています",
+    "blocked_exception": "承認待ち・止まっている作業があります",
+    "idle_incomplete": "いま進められる作業がありません",
+    "max_cycles": "区切りまで進めました（続きは次回）",
+    "budget_wait": "時間枠の上限に達しました（時間をおいて再開）",
+    "policy_denied": "権限の判断が要る作業だけ残っています",
+    "cursor_auth": "Cursor の認証エラー（agent login を確認）",
+    "cursor_sandbox": "Cursor のサンドボックスが起動できません（doctor で確認）",
+    "stalled": "失敗した作業の後ろで止まっています（要確認）",
+    "run_limit": "暴走止めの上限に達しました（引き上げの判断待ち）",
+}
+
+
+def run_all_active(say: Callable[[str], None] = print) -> list[tuple[str, str, str]]:
+    """進行中の全案件を古い順に進める。全体に効く止まり方（予算・認証）で打ち切る.
+
+    戻り値は (案件 ID, 案件名, 結果のことば)。打ち切りで進めなかった案件は「未着手」。
+    """
+    from ai_company.db import session_scope
+    from ai_company.db.models import Project
+    from ai_company.enums import ProjectStatus
+
+    with session_scope() as session:
+        projects = [
+            (p.id, p.name)
+            for p in session.scalars(
+                select(Project)
+                .where(Project.status == ProjectStatus.ACTIVE)
+                .order_by(Project.created_at.asc())
+            ).all()
+        ]
+    out: list[tuple[str, str, str]] = []
+    stopper = ""
+    for pid, name in projects:
+        if stopper:
+            out.append((pid, name, "今回は進めませんでした（" + _BATCH_RESULT_JA[stopper] + "）"))
+            continue
+        say(f"秘書: 「{_short(name)}」を進めます。")
+        reason = run_resume(pid)
+        with session_scope() as session:
+            project = session.get(Project, pid)
+            status = str(project.status) if project else ""
+        if status == "DONE":
+            text = "リリース候補になりました（検収をお願いします）"
+        else:
+            text = _BATCH_RESULT_JA.get(reason, reason or "-")
+        out.append((pid, name, text))
+        if reason in _BATCH_STOPPERS:
+            stopper = reason
+    return out
+
+
+def batch_summary_lines(results: list[tuple[str, str, str]]) -> list[str]:
+    if not results:
+        return []
+    lines = [f"秘書: 進行中の {len(results)} 件を進めました。"]
+    lines += [f"  - 「{_short(name)}」: {text}" for _pid, name, text in results]
+    return lines
+
+
+def run_resume(project_id: str) -> str:
     """Continue a project with the runner it last used, always with a run log."""
     from ai_company.cli import scheduler_continue
     from ai_company.db import session_scope
@@ -642,7 +719,7 @@ def run_resume(project_id: str) -> None:
 
     with session_scope() as session:
         runner = infer_runner(session, project_id)
-    scheduler_continue(
+    return scheduler_continue(
         fail=False,
         runner=runner,
         max_cycles=200,

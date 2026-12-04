@@ -933,7 +933,7 @@ def scheduler_continue(
     quiet: bool = typer.Option(False, "--quiet", help="Disable live progress lines"),
     log: bool = typer.Option(False, "--log", help=LOG_HELP),
     log_file: str | None = typer.Option(None, "--log-file", help=LOG_FILE_HELP),
-) -> None:
+) -> str:
     """THROTTLE／実行待ちが残っている間は自動で回し、人間承認が要るまで止めない。"""
     if runner not in {"mock", "cursor"}:
         raise typer.BadParameter("runner must be 'mock' or 'cursor'")
@@ -990,6 +990,7 @@ def scheduler_continue(
         )
         _print_mock_notice(runner)
         _log_debug_trace(session, project)
+        return str(auto.stopped_reason or "")
 
 
 @scheduler_app.command("cleanup")
@@ -1190,9 +1191,25 @@ def request_cmd(
 
 def resume_cmd(
     project: str | None = typer.Option(None, "--project", help="案件 ID（省略時は最新の進行中）"),
+    all_projects: bool = typer.Option(
+        False, "--all", help="進行中の全案件を古い順に進める（共通の止まり方で全体を止める）"
+    ),
 ) -> None:
     """進行中の案件の続きを進める（直近のランナーで。ログも残す）."""
-    from ai_company.secretary_console import latest_active_project, run_resume
+    from ai_company.secretary_console import (
+        batch_summary_lines,
+        latest_active_project,
+        run_all_active,
+        run_resume,
+    )
+
+    if all_projects:
+        results = run_all_active(lambda line: console.print(line, markup=False))
+        if not results:
+            console.print("進行中の案件はありません", markup=False)
+        for line in batch_summary_lines(results):
+            console.print(line, markup=False)
+        return
 
     pid = project or latest_active_project()
     if pid is None:
