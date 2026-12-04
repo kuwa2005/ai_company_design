@@ -1499,6 +1499,29 @@ def catalog_cmd(
             console.print(line, markup=False)
 
 
+def guide_cmd() -> None:
+    """秘書にできることの早見表（対話の「?」と同じ）と、よく使うコマンド."""
+    from ai_company.secretary_console import GUIDE_LINES
+
+    for line in GUIDE_LINES:
+        console.print(line, markup=False)
+    console.print("", markup=False)
+    console.print("対話: ai-company（引数なし）。短いコマンドの例:", markup=False)
+    for example in (
+        'ai-company "社内向けの勤怠集計ツールを作って"',
+        "ai-company 続き [--all]",
+        'ai-company 回答 1 "社内向けです"',
+        "ai-company 検収 --rating 4",
+        'ai-company 指示 "CSV 出力も"',
+        'ai-company "何が止まってる？"',
+        "ai-company 報告 / 業績 / 台帳 / 経緯 / 決まり",
+    ):
+        console.print(f"  {example}", markup=False)
+    console.print("すべてのコマンド: ai-company --help", markup=False)
+
+
+for _name in ("使い方", "guide"):
+    app.command(_name)(guide_cmd)
 for _name in ("台帳", "catalog"):
     app.command(_name)(catalog_cmd)
 for _name in ("経緯", "timeline"):

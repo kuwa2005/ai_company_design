@@ -51,7 +51,24 @@ _REPORT_WORDS: tuple[str, ...] = ("報告", "日報", "全案件", "まとめ", 
 _HISTORY_WORDS: tuple[str, ...] = ("教訓", "実績", "過去の組織", "履歴", "history")
 _SWITCH_WORDS: tuple[str, ...] = ("切り替え", "切替", "案件を選", "switch")
 _QUIT_WORDS: tuple[str, ...] = ("終了", "おわり", "終わり", "やめる", "q", "quit", "exit", "bye")
-_HELP_WORDS: tuple[str, ...] = ("?", "？", "help", "ヘルプ", "メニュー")
+_HELP_WORDS: tuple[str, ...] = (
+    "?", "？", "help", "ヘルプ", "使い方", "できること", "何ができる", "なにができる",
+)
+_MENU_WORDS: tuple[str, ...] = ("メニュー", "menu")
+
+# 「?」「使い方」で出す、秘書にできることの早見表（言葉の例つき）
+GUIDE_LINES: tuple[str, ...] = (
+    "秘書にできること（番号のほか、「」内の言葉でも頼めます）:",
+    "  依頼する   作ってほしいものをそのまま入力（例: 社内向けの勤怠集計ツールを作って）",
+    "             質問と間違えそうなときは「依頼 ○○」。似た過去の成果物があれば土台にできます",
+    "  進める     「続き」「全部進めて」　優先度「優先」・納期「納期」",
+    "  答える     「回答」（確認事項）・「承認」（承認待ち）",
+    "  受け取る   「検収」（評価 1〜5 とひとこと）・手直しは「指示 ○○も入れて」",
+    "  見る       「状況」「経緯」「組織」「報告」「台帳」（これまでに作ったもの）",
+    "  聞く       「何が止まってる？」「納期は？」「業績は？」など ？ で終わる文",
+    "  会社       「決まり」（全案件に効く方針）・「業績」・「閉じる」（案件の中止）",
+    "  終わる     「終了」",
+)
 _YES: tuple[str, ...] = ("", "y", "yes", "はい", "うん", "ok", "お願い", "おねがい")
 
 
@@ -256,7 +273,7 @@ class SecretaryConsole:
             first = False
             for i, (_, label) in enumerate(menu.items, start=1):
                 self.say(f"  {i}) {label}")
-            self.say("  または、新しい依頼をそのまま入力してください。")
+            self.say("  または、新しい依頼をそのまま入力してください。（「?」で使い方）")
             try:
                 text = self.ask()
             except (EOFError, KeyboardInterrupt):
@@ -307,9 +324,12 @@ class SecretaryConsole:
                 self.say("秘書: その番号はありません。")
             return action
         lower = text.lower()
+        if lower.rstrip("？?") in _HELP_WORDS[3:]:  # 「何ができる？」「使い方？」も使い方
+            return "help"
         for words, action in (
             (_QUIT_WORDS, "quit"),
             (_HELP_WORDS, "help"),
+            (_MENU_WORDS, "menu"),
         ):
             if lower in words:
                 return action
@@ -348,6 +368,10 @@ class SecretaryConsole:
 
     def _do(self, action: str, text: str, st: _State) -> None:
         if action == "help":
+            for line in GUIDE_LINES:
+                self.say(line)
+            return
+        if action == "menu":
             return
         if action == "request":
             self._request(text)

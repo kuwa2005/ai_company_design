@@ -159,3 +159,20 @@ def test_more_menu_groups_secondary_items(
     sc.run_console(runner="mock", input_fn=lambda _p: next(answers))
     out = capsys.readouterr().out
     assert "会社の決まりです" in out  # その他 → 決まり
+
+
+def test_help_shows_what_the_secretary_can_do(
+    tmp_env: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    sc.run_console(runner="mock", input_fn=_inputs("?", "何ができる？", "メニュー", "終了"))
+    out = capsys.readouterr().out
+    assert "（「?」で使い方）" in out
+    assert out.count("秘書にできること") == 2  # 「?」と「何ができる？」
+    assert "「検収」（評価 1〜5 とひとこと）" in out
+    assert "新しい依頼として承ります" not in out  # どれも依頼にはならない
+
+
+def test_guide_command() -> None:
+    out = CliRunner().invoke(app, ["使い方"])
+    assert out.exit_code == 0, out.output
+    assert "秘書にできること" in out.output and "ai-company --help" in out.output
