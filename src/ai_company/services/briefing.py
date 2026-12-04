@@ -142,7 +142,15 @@ def build_briefing(session: Session, *, since: datetime | None = None) -> Briefi
         session, [p for p in projects if p.status == ProjectStatus.ACTIVE]
     )
     levels = priorities(session, [p.id for p in active_projects])
+    from ai_company.services.deadlines import deadlines, is_due_soon, remaining_text
+
+    due = deadlines(session, [p.id for p in active_projects])
     for p in active_projects:
+        if p.id in due and is_due_soon(due[p.id]):
+            b.asks.append(
+                f"「{names[p.id]}」の納期 {remaining_text(due[p.id])}。"
+                "優先度を上げる・納期を見直す・範囲を絞る（「指示 …」）などをご判断ください"
+            )
         questions = numbered_meeting_questions(session, p.id)
         if questions:
             first = _short(questions[0][1], 40)
@@ -152,7 +160,10 @@ def build_briefing(session: Session, *, since: datetime | None = None) -> Briefi
         org = org_brief_lines(session, p.id)
         org_text = f" — {org[0]}" if org else ""
         flag = mark(levels.get(p.id, ""))
-        b.active.append(f"{flag}{names[p.id]}: {_PHASE_JA.get(phase, phase or '-')}{org_text}")
+        due_text = f"（納期 {remaining_text(due[p.id])}）" if p.id in due else ""
+        b.active.append(
+            f"{flag}{names[p.id]}{due_text}: {_PHASE_JA.get(phase, phase or '-')}{org_text}"
+        )
     return b
 
 

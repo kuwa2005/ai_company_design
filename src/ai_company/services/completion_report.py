@@ -120,6 +120,34 @@ def write_completion_report(session: Session, project_id: str) -> Path | None:
                 "手直しは `ai-company 指示 \"…\"` でお知らせください。"
             )
 
+    from ai_company.services.deadlines import deadline_of, fmt
+
+    due = deadline_of(session, project_id)
+    if due is not None:
+        from ai_company.db.models import Artifact
+
+        first_rc = session.scalar(
+            select(Artifact.created_at)
+            .where(Artifact.project_id == project_id, Artifact.kind == "release_candidate")
+            .order_by(Artifact.created_at.asc())
+            .limit(1)
+        )
+        if first_rc is not None:
+            from datetime import UTC
+
+            rc_day = first_rc.replace(tzinfo=UTC).astimezone().date()
+            diff = (due - rc_day).days
+            verdict = (
+                f"納期内（{diff} 日前）"
+                if diff > 0
+                else "納期当日" if diff == 0 else f"**納期を {-diff} 日超過**"
+            )
+            lines.append(
+                f"\n納期 {fmt(due)} に対し、リリース候補になったのは {fmt(rc_day)}（{verdict}）。"
+            )
+        else:
+            lines.append(f"\n納期: {fmt(due)}")
+
     lines += ["", "## 成果物", ""]
     wdir = work_dir(project_id)
     files = _deliverable_files(wdir)

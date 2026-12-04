@@ -74,12 +74,21 @@ def rank(level: str) -> int:
 def sort_projects(
     session: Session, projects: list[Project], *, newest_first: bool = False
 ) -> list[Project]:
-    """優先度の高い順。同じ優先度は作成日時の順（newest_first で新しい順）."""
-    levels = priorities(session, [p.id for p in projects])
+    """優先度の高い順。同じ優先度は納期の早い順（納期なしは後）、その次は作成日時の順
+    （newest_first で新しい順）."""
+    from ai_company.services.deadlines import deadlines
 
-    def key(p: Project) -> tuple[int, float]:
+    levels = priorities(session, [p.id for p in projects])
+    due = deadlines(session, [p.id for p in projects])
+
+    def key(p: Project) -> tuple[int, int, float]:
         ts = p.created_at.timestamp() if p.created_at else 0.0
-        return rank(levels.get(p.id, NORMAL)), (-ts if newest_first else ts)
+        d = due.get(p.id)
+        return (
+            rank(levels.get(p.id, NORMAL)),
+            d.toordinal() if d else 10**9,
+            -ts if newest_first else ts,
+        )
 
     return sorted(projects, key=key)
 

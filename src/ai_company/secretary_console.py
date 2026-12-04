@@ -33,9 +33,11 @@ _SECONDARY: dict[str, str] = {
     "performance": "業績",
     "rules": "決まり",
     "priority": "優先度",
+    "deadline": "納期",
     "switch": "切り替え",
 }
 _RESUME_ALL_WORDS: tuple[str, ...] = ("全部", "全案件を進", "まとめて", "すべて進", "resume all")
+_DEADLINE_WORDS: tuple[str, ...] = ("納期", "期限", "締め切り", "締切", "deadline")
 _PRIORITY_WORDS: tuple[str, ...] = ("優先", "至急", "後回し", "priority")
 _RULES_WORDS: tuple[str, ...] = ("決まり", "ルール", "方針", "規程", "rules")
 _PERFORMANCE_WORDS: tuple[str, ...] = ("業績", "成績", "経営", "performance")
@@ -64,6 +66,7 @@ class _State:
     stale: list[tuple[str, str, int]] = field(default_factory=list)  # (id, name, days)
     priorities: dict[str, str] = field(default_factory=dict)  # 案件 ID → urgent/later（通常は無し）
     awaiting_acceptance: bool = False  # 選択中の案件がリリース候補で、まだ検収していない
+    deadline: str = ""  # 選択中の案件の納期（「12/10（あと 3 日）」）
 
 
 @dataclass
@@ -144,6 +147,11 @@ class SecretaryConsole:
                 st.open_questions = numbered_meeting_questions(session, project.id)
                 st.dynamic_org = project_has_dynamic_org(session, project.id)
                 st.org_lines = org_brief_lines(session, project.id)
+                if project.status == ProjectStatus.ACTIVE:
+                    from ai_company.services.deadlines import deadline_of, remaining_text
+
+                    due = deadline_of(session, project.id)
+                    st.deadline = remaining_text(due) if due else ""
                 if project.status == ProjectStatus.DONE:
                     from ai_company.services.acceptance import accepted_at
 
@@ -187,6 +195,8 @@ class SecretaryConsole:
             menu.add("switch", f"案件を切り替える（進行中 {len(st.active_projects)} 件）")
             menu.add("resume_all", f"進行中の全案件を順に進める（{len(st.active_projects)} 件）")
             menu.add("priority", "案件の優先度を決める（至急・通常・後回し）")
+        if active:
+            menu.add("deadline", "この案件の納期を決める")
         # 日々の用件（進める・答える・受け取る）以外が多いときは「その他」にまとめる
         secondary = [item for item in menu.items if item[0] in _SECONDARY]
         if len(secondary) > 2:
@@ -207,6 +217,8 @@ class SecretaryConsole:
         extra = []
         if st.awaiting_acceptance:
             extra.append("社長の検収待ち")
+        if st.deadline:
+            extra.insert(0, f"納期 {st.deadline}")
         level = st.priorities.get(st.project_id, "")
         if level in ("urgent", "later"):
             extra.insert(0, "至急" if level == "urgent" else "後回し")
@@ -305,6 +317,7 @@ class SecretaryConsole:
                 (_STATUS_WORDS, "status"),
                 (_RULES_WORDS, "rules"),
                 (_PERFORMANCE_WORDS, "performance"),
+                (_DEADLINE_WORDS, "deadline"),
                 (_PRIORITY_WORDS, "priority"),
                 (_ACCEPT_WORDS, "accept"),
                 (_CLOSE_WORDS, "stocktake"),
@@ -352,6 +365,8 @@ class SecretaryConsole:
             self.say(f"秘書: {lines[0]}です。")
             for line in lines[1:]:
                 self.say(line)
+        elif action == "deadline":
+            self._deadline(st)
         elif action == "priority":
             self._priority(st)
         elif action == "resume_all":
@@ -656,6 +671,31 @@ class SecretaryConsole:
                 self.say(f"秘書: 決まり #{gone.number} を外しました。")
         except ValueError as exc:
             self.say(f"秘書: {exc}")
+
+    def _deadline(self, st: _State) -> None:
+        from ai_company.db import session_scope
+        from ai_company.services.deadlines import deadline_of, remaining_text, set_deadline
+
+        if st.project_id is None or st.project_status != "ACTIVE":
+            self.say("秘書: 納期を決められる進行中の案件がありません。")
+            return
+        with session_scope() as session:
+            now = deadline_of(session, st.project_id)
+        current = remaining_text(now) if now else "未定"
+        self.say(f"秘書: 「{_short(st.project_name)}」の納期はいま {current} です。")
+        raw = self.ask("秘書: 納期は？（例: 12/10・明日・3日後・なし。空のまま Enter で戻る） ")
+        if not raw.strip():
+            return
+        try:
+            with session_scope() as session:
+                due = set_deadline(session, st.project_id, raw)
+        except ValueError as exc:
+            self.say(f"秘書: {exc}")
+            return
+        if due is None:
+            self.say("秘書: 納期を外しました。")
+        else:
+            self.say(f"秘書: 納期を {remaining_text(due)} にしました。近づいたらお知らせします。")
 
     def _priority(self, st: _State) -> None:
         """進行中の案件の優先度を社長が決める（どれから進めるか）."""

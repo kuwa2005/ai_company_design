@@ -1439,6 +1439,32 @@ for _name in ("決まり", "rules"):
     app.command(_name)(rules_cmd)
 for _name in ("業績", "performance"):
     app.command(_name)(performance_cmd)
+def deadline_cmd(
+    when: str = typer.Argument(..., help="2026-12-10 / 12/10 / 明日 / 3日後 / 1週間後 / なし"),
+    project: str | None = typer.Option(None, "--project", help="案件 ID（省略時は最新の進行中）"),
+) -> None:
+    """案件の納期を決める（近づく・過ぎると秘書の報告で知らせる。同じ優先度なら納期順）."""
+    from ai_company.secretary_console import latest_active_project
+    from ai_company.services.deadlines import remaining_text, set_deadline
+
+    pid = project or latest_active_project()
+    if not pid:
+        console.print("進行中の案件がありません", markup=False)
+        raise typer.Exit(code=2)
+    with session_scope() as session:
+        try:
+            due = set_deadline(session, pid, when)
+        except ValueError as exc:
+            console.print(str(exc), markup=False)
+            raise typer.Exit(code=2) from None
+    if due is None:
+        console.print(f"案件 {pid} の納期を外しました", markup=False)
+    else:
+        console.print(f"案件 {pid} の納期を {remaining_text(due)} にしました", markup=False)
+
+
+for _name in ("納期", "deadline"):
+    app.command(_name)(deadline_cmd)
 for _name in ("優先", "priority"):
     app.command(_name)(priority_cmd)
 for _name in ("検収", "accept"):

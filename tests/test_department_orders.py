@@ -40,7 +40,8 @@ def _order_tasks(session: Session, project_id: str) -> list[Task]:
         session.scalars(
             select(Task)
             .where(Task.project_id == project_id, Task.kind == TaskKind.DEPARTMENT_WORK)
-            .order_by(Task.created_at.asc())
+            # 同じマイクロ秒に作られたタスクは挿入順（rowid）で決める
+            .order_by(Task.created_at.asc(), literal_column("tasks.rowid"))
         ).all()
     )
 
