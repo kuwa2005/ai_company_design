@@ -78,7 +78,11 @@ def test_shipped_defaults_complete_saas_goal_within_hourly_cap(
     assert briefs, "head briefs should be filed by the template fallback"
     assert auto.budget_wait is None
     assert auto.release_candidate_id is not None, auto.stopped_reason
-    docs = sorted(p.relative_to(tmp_env).as_posix() for p in (tmp_env / "docs").rglob("*.md"))
+    from ai_company.services.project_dirs import work_dir
+
+    work = work_dir(result.project.id)
+    assert work is not None
+    docs = sorted(p.relative_to(work).as_posix() for p in (work / "docs").rglob("*.md"))
     assert docs, "department deliverables should be written"
 
 

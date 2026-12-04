@@ -1,0 +1,400 @@
+"""秘書との対話（引数なしの ``ai-company``）.
+
+社長はパラメーターを覚えなくてよい。秘書がまず「何をしましょうか？」と聴き、
+いまの状況（進行中の案件・社長への確認事項・承認待ち）から選択肢を出す。
+番号でも日本語でも答えられ、それ以外の文章は新しい依頼として（確認のうえ）受け付ける。
+
+実際の処理は既存のコマンド（start / scheduler continue / decide / status /
+approval / org）をそのまま呼ぶ。案件 ID・ランナー・自動実行・ログは秘書が決める。
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass, field
+
+import typer
+from sqlalchemy import select
+
+InputFn = Callable[[str], str]
+
+_RESUME_WORDS: tuple[str, ...] = ("続き", "続けて", "進めて", "再開", "続行", "resume", "continue")
+_STATUS_WORDS: tuple[str, ...] = ("状況", "進捗", "どう", "status")
+_ANSWER_WORDS: tuple[str, ...] = ("回答", "答え", "確認事項", "answer")
+_APPROVAL_WORDS: tuple[str, ...] = ("承認", "approval")
+_ORG_WORDS: tuple[str, ...] = ("組織", "org")
+_SWITCH_WORDS: tuple[str, ...] = ("切り替え", "切替", "案件を選", "switch")
+_QUIT_WORDS: tuple[str, ...] = ("終了", "おわり", "終わり", "やめる", "q", "quit", "exit", "bye")
+_HELP_WORDS: tuple[str, ...] = ("?", "？", "help", "ヘルプ", "メニュー")
+_YES: tuple[str, ...] = ("", "y", "yes", "はい", "うん", "ok", "お願い", "おねがい")
+
+
+@dataclass
+class _State:
+    project_id: str | None = None
+    project_name: str = ""
+    project_status: str = ""
+    phase: str = ""
+    open_questions: list[tuple[int, str]] = field(default_factory=list)
+    pending_approvals: int = 0
+    active_projects: list[tuple[str, str]] = field(default_factory=list)
+    dynamic_org: bool = False
+
+
+@dataclass
+class _Menu:
+    items: list[tuple[str, str]] = field(default_factory=list)  # (action, label)
+
+    def add(self, action: str, label: str) -> None:
+        self.items.append((action, label))
+
+    def action_for(self, number: int) -> str | None:
+        if 1 <= number <= len(self.items):
+            return self.items[number - 1][0]
+        return None
+
+
+class SecretaryConsole:
+    def __init__(
+        self,
+        *,
+        input_fn: InputFn = input,
+        runner: str = "cursor",
+        project_id: str | None = None,
+    ) -> None:
+        self.input_fn = input_fn
+        self.runner = runner  # 新しい依頼に使うランナー（続きは案件の直近のランナー）
+        self.selected = project_id
+
+    # --- io ------------------------------------------------------------
+
+    def say(self, text: str) -> None:
+        from ai_company.cli import console
+
+        console.print(text, markup=False)
+
+    def ask(self, prompt: str = "社長> ") -> str:
+        return self.input_fn(prompt).strip()
+
+    def confirm(self, question: str) -> bool:
+        return self.ask(f"{question} [Y/n] ").lower() in _YES
+
+    # --- state ---------------------------------------------------------
+
+    def _state(self) -> _State:
+        from ai_company.db import session_scope
+        from ai_company.db.models import Project
+        from ai_company.enums import ProjectStatus
+        from ai_company.services.delivery_state import project_delivery_phase
+        from ai_company.services.dynamic_org import project_has_dynamic_org
+        from ai_company.services.escalation import list_approvals
+        from ai_company.services.meeting_questions import numbered_meeting_questions
+
+        st = _State()
+        with session_scope() as session:
+            active = list(
+                session.scalars(
+                    select(Project)
+                    .where(Project.status == ProjectStatus.ACTIVE)
+                    .order_by(Project.created_at.desc())
+                ).all()
+            )
+            st.active_projects = [(p.id, p.name) for p in active]
+            project = session.get(Project, self.selected) if self.selected else None
+            if project is None:
+                project = active[0] if active else session.scalar(
+                    select(Project).order_by(Project.created_at.desc()).limit(1)
+                )
+            if project is not None:
+                st.project_id = project.id
+                st.project_name = project.name
+                st.project_status = str(project.status)
+                st.phase = str(project_delivery_phase(session, project) or "")
+                st.open_questions = numbered_meeting_questions(session, project.id)
+                st.dynamic_org = project_has_dynamic_org(session, project.id)
+            st.pending_approvals = len(list_approvals(session, status="PENDING"))
+        return st
+
+    def _menu(self, st: _State) -> _Menu:
+        menu = _Menu()
+        active = st.project_status == "ACTIVE"
+        if st.pending_approvals:
+            menu.add("approval", f"承認待ちに答える（{st.pending_approvals} 件）")
+        if st.open_questions:
+            menu.add("answer", f"確認事項に答える（{len(st.open_questions)} 件）")
+        if active:
+            menu.add("resume", "続きを進める")
+        if st.project_id:
+            menu.add("status", "状況を見る")
+        if st.dynamic_org:
+            menu.add("org", "この案件の組織を見る")
+        if len(st.active_projects) > 1:
+            menu.add("switch", f"案件を切り替える（進行中 {len(st.active_projects)} 件）")
+        menu.add("quit", "終了")
+        return menu
+
+    def _describe(self, st: _State) -> str:
+        from ai_company.ui_ja import status_ja
+
+        if st.project_id is None:
+            return "いま進行中の案件はありません。"
+        state = "進行中" if st.project_status == "ACTIVE" else status_ja(st.project_status)
+        extra = []
+        if st.open_questions:
+            extra.append(f"確認事項 {len(st.open_questions)} 件")
+        if st.pending_approvals:
+            extra.append(f"承認待ち {st.pending_approvals} 件")
+        tail = f"、{'・'.join(extra)}" if extra else ""
+        return f"案件「{_short(st.project_name)}」は{state}です（{_phase_ja(st.phase)}{tail}）。"
+
+    # --- loop ----------------------------------------------------------
+
+    def run(self) -> None:
+        self.say("秘書: お疲れさまです。秘書です。")
+        first = True
+        while True:
+            st = self._state()
+            menu = self._menu(st)
+            self.say("")
+            self.say(f"秘書: {self._describe(st)}")
+            self.say(
+                "秘書: 今日は何をしましょうか？"
+                if first
+                else "秘書: ほかに何をしましょうか？"
+            )
+            first = False
+            for i, (_, label) in enumerate(menu.items, start=1):
+                self.say(f"  {i}) {label}")
+            self.say("  または、新しい依頼をそのまま入力してください。")
+            try:
+                text = self.ask()
+            except (EOFError, KeyboardInterrupt):
+                self.say("")
+                self.say("秘書: 承知しました。また声をかけてください。")
+                return
+            action = self._interpret(text, menu)
+            if action is None:
+                continue
+            if action == "quit":
+                self.say("秘書: 承知しました。また声をかけてください。")
+                return
+            try:
+                self._do(action, text, st)
+            except KeyboardInterrupt:
+                self.say("")
+                self.say("秘書: 中断しました（途中までの結果は保存されています）。")
+            except typer.Exit:
+                pass
+
+    def _interpret(self, text: str, menu: _Menu) -> str | None:
+        if not text:
+            return None
+        if text.isdigit():
+            action = menu.action_for(int(text))
+            if action is None:
+                self.say("秘書: その番号はありません。")
+            return action
+        lower = text.lower()
+        for words, action in (
+            (_QUIT_WORDS, "quit"),
+            (_HELP_WORDS, "help"),
+        ):
+            if lower in words:
+                return action
+        if len(text) <= 12:
+            # 短い言葉はメニューの言い換えとして読む（長い文章は依頼）
+            for words, action in (
+                (_RESUME_WORDS, "resume"),
+                (_ANSWER_WORDS, "answer"),
+                (_APPROVAL_WORDS, "approval"),
+                (_STATUS_WORDS, "status"),
+                (_ORG_WORDS, "org"),
+                (_SWITCH_WORDS, "switch"),
+            ):
+                if any(w in lower for w in words):
+                    return action
+        return "request"
+
+    def _do(self, action: str, text: str, st: _State) -> None:
+        if action == "help":
+            return
+        if action == "request":
+            self._request(text)
+        elif action == "resume":
+            self._resume(st)
+        elif action == "answer":
+            self._answer(st)
+        elif action == "approval":
+            self._approval()
+        elif action == "status":
+            self._status(st)
+        elif action == "org":
+            self._org(st)
+        elif action == "switch":
+            self._switch(st)
+
+    # --- actions -------------------------------------------------------
+
+    def _request(self, goal: str) -> None:
+        self.say(f"秘書: 「{goal}」を新しい依頼として承ります。")
+        if not self.confirm("秘書: 始めてよろしいですか？"):
+            self.say("秘書: 取りやめました。")
+            return
+        self.say("秘書: 組織を設計して、最後まで進めます（Ctrl+C で中断できます）。")
+        project_id = run_request(goal, runner=self.runner)
+        if project_id:
+            self.selected = project_id
+
+    def _resume(self, st: _State) -> None:
+        if st.project_id is None or st.project_status != "ACTIVE":
+            self.say("秘書: 進められる案件がありません。依頼を入力してください。")
+            return
+        self.say(f"秘書: 「{_short(st.project_name)}」の続きを進めます（Ctrl+C で中断できます）。")
+        run_resume(st.project_id)
+
+    def _answer(self, st: _State) -> None:
+        if st.project_id is None or not st.open_questions:
+            self.say("秘書: いま確認事項はありません。")
+            return
+        for number, question in st.open_questions:
+            self.say(f"  #{number} {question}")
+        if len(st.open_questions) == 1:
+            number = st.open_questions[0][0]
+        else:
+            raw = self.ask("秘書: どれに答えますか？（番号） ")
+            numbers = {n for n, _ in st.open_questions}
+            if not raw.lstrip("#").isdigit() or int(raw.lstrip("#")) not in numbers:
+                self.say("秘書: 番号が分かりませんでした。")
+                return
+            number = int(raw.lstrip("#"))
+        question = dict(st.open_questions)[number]
+        self.say(f"秘書: #{number} {question}")
+        answer = self.ask("回答> ")
+        if not answer:
+            self.say("秘書: 回答を取りやめました。")
+            return
+        run_answer(number, answer, project_id=st.project_id)
+        rest = self._state()
+        if rest.project_id == st.project_id and not rest.open_questions:
+            self.say("秘書: 確認事項はすべて回答済みです。")
+            if rest.project_status == "ACTIVE" and self.confirm("秘書: 続きを進めますか？"):
+                run_resume(st.project_id)
+
+    def _approval(self) -> None:
+        from ai_company.cli import approval_list
+
+        approval_list(status="PENDING", interactive=True, runner="cursor")
+
+    def _status(self, st: _State) -> None:
+        from ai_company.cli import status_cmd
+
+        status_cmd(project=st.project_id, guide=False, debug=False)
+
+    def _org(self, st: _State) -> None:
+        from ai_company.cli import org_cmd
+
+        org_cmd(project=st.project_id)
+
+    def _switch(self, st: _State) -> None:
+        for i, (pid, name) in enumerate(st.active_projects, start=1):
+            mark = "（いま）" if pid == st.project_id else ""
+            self.say(f"  {i}) {_short(name)} — {pid}{mark}")
+        raw = self.ask("秘書: どの案件にしますか？（番号） ")
+        if raw.isdigit() and 1 <= int(raw) <= len(st.active_projects):
+            self.selected = st.active_projects[int(raw) - 1][0]
+            self.say(f"秘書: 「{st.active_projects[int(raw) - 1][1]}」に切り替えました。")
+        else:
+            self.say("秘書: 切り替えませんでした。")
+
+
+_PHASE_JA = {
+    "planning": "計画中",
+    "implementing": "作業中",
+    "impl_queue_empty_closure_running": "仕上げの点検中",
+    "impl_done_closure_pending": "仕上げの点検待ち",
+    "release_ready": "リリース可",
+    "awaiting_decision": "社長の回答待ち",
+    "blocked": "停止中",
+    "idle_incomplete": "実行できる作業なし",
+}
+
+
+def _short(name: str | None, limit: int = 30) -> str:
+    """案件名は依頼文そのものなので長い。会話では先頭だけ見せる."""
+    text = " ".join((name or "").split())
+    return text if len(text) <= limit else text[: limit - 1] + "…"
+
+
+def _phase_ja(phase: str) -> str:
+    return _PHASE_JA.get(phase, phase or "-")
+
+
+# --- shared runners (short commands use them too) -----------------------------
+
+
+def run_request(goal: str, *, runner: str = "cursor") -> str | None:
+    """New request: plan + autonomous run, always with a run log."""
+    from ai_company.cli import start_cmd
+    from ai_company.db import session_scope
+    from ai_company.db.models import Project
+
+    start_cmd(
+        goal=goal,
+        dispatch=False,
+        autonomous=True,
+        max_cycles=40,
+        runner=runner,
+        quiet=False,
+        delivery_mode=None,
+        no_meeting=False,
+        all_departments=False,
+        log=True,
+        log_file=None,
+    )
+    with session_scope() as session:
+        return session.scalar(
+            select(Project.id).order_by(Project.created_at.desc()).limit(1)
+        )
+
+
+def latest_active_project() -> str | None:
+    from ai_company.db import session_scope
+    from ai_company.db.models import Project
+    from ai_company.enums import ProjectStatus
+
+    with session_scope() as session:
+        return session.scalar(
+            select(Project.id)
+            .where(Project.status == ProjectStatus.ACTIVE)
+            .order_by(Project.created_at.desc())
+            .limit(1)
+        )
+
+
+def run_resume(project_id: str) -> None:
+    """Continue a project with the runner it last used, always with a run log."""
+    from ai_company.cli import scheduler_continue
+    from ai_company.db import session_scope
+    from ai_company.services.next_actions import infer_runner
+
+    with session_scope() as session:
+        runner = infer_runner(session, project_id)
+    scheduler_continue(
+        fail=False,
+        runner=runner,
+        max_cycles=200,
+        project=project_id,
+        quiet=False,
+        log=True,
+        log_file=None,
+    )
+
+
+def run_answer(number: int, answer: str, *, project_id: str | None) -> None:
+    from ai_company.cli import decide_cmd
+
+    decide_cmd(number=number, answer=answer, project=project_id)
+
+
+def run_console(*, runner: str = "cursor", input_fn: InputFn = input) -> None:
+    SecretaryConsole(input_fn=input_fn, runner=runner).run()

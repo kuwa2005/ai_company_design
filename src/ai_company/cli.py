@@ -11,6 +11,7 @@ import typer
 from rich.console import Console
 from rich.markup import escape
 from rich.table import Table
+from typer.core import TyperGroup
 
 from ai_company.config import clear_config_cache, load_config
 from ai_company.db import init_db, reset_engine, session_scope
@@ -42,11 +43,45 @@ from ai_company.services.tasks import create_project, create_task, list_tasks
 from ai_company.services.validation import validation_status
 from ai_company.services.workers import list_workers
 
+
+class _CompanyGroup(TyperGroup):
+    """``ai-company "依頼文"`` → ``ai-company 依頼 "依頼文"``.
+
+    Only text with a space or a non-ASCII character becomes a request, so a
+    mistyped command name (``ai-company statsu``) still errors instead of
+    starting a real run.
+    """
+
+    def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
+        if args and args[0] not in self.commands and _looks_like_request(args[0]):
+            args = ["依頼", *args]
+        return super().parse_args(ctx, args)
+
+
+def _looks_like_request(text: str) -> bool:
+    if text.startswith("-"):
+        return False
+    return any(ch.isspace() or ord(ch) > 127 for ch in text)
+
+
 app = typer.Typer(
     name="ai-company",
-    help="Safe Cursor Workforce Orchestrator",
-    no_args_is_help=True,
+    help=(
+        "AI の会社。引数なしで起動すると秘書との対話が始まります。"
+        "短いコマンド: ai-company \"依頼文\" / 続き / 回答 <番号> \"回答\" / 状況"
+    ),
+    cls=_CompanyGroup,
+    no_args_is_help=False,
 )
+
+
+@app.callback(invoke_without_command=True)
+def _root(ctx: typer.Context) -> None:
+    """引数なし: 秘書との対話（何をしたいかを秘書が聴く）."""
+    if ctx.invoked_subcommand is None:
+        from ai_company.secretary_console import run_console
+
+        run_console()
 project_app = typer.Typer(help="Project commands")
 task_app = typer.Typer(help="Task commands")
 scheduler_app = typer.Typer(help="Scheduler commands")
@@ -292,6 +327,13 @@ def start_cmd(
             hold_meeting=not no_meeting,
             all_departments=all_departments,
         )
+        from ai_company.services import runlog as _runlog
+        from ai_company.services.project_dirs import project_dir as _project_dir
+
+        _runlog.set_project(result.project.id)
+        _folder = _project_dir(result.project.id)
+        if _folder is not None:
+            console.print(f"案件フォルダ: {_folder}", markup=False)
         console.print(f"[green]案件[/green] {result.project.id}  {escape(result.project.name)}")
         if result.org_design_task is not None:
             console.print(
@@ -888,6 +930,9 @@ def scheduler_continue(
         _run_log("continue", enabled=log, log_file=log_file),
         session_scope() as session,
     ):
+        from ai_company.services import runlog as _runlog
+
+        _runlog.set_project(project)
         auto = continue_until_gate(
             session,
             project_id=project,
@@ -1109,6 +1154,102 @@ def approval_resolve(
             ),
             markup=False,
         )
+
+
+# --- 短いコマンド（社長向け。案件 ID・ランナー・自動実行・ログは秘書が決める） ---------
+
+
+def request_cmd(
+    goal: str = typer.Argument(..., help="社長の依頼"),
+    runner: str = typer.Option(
+        "cursor", "--runner", help="cursor（既定）| mock（動作確認用の模擬）"
+    ),
+) -> None:
+    """新しい依頼を出す（組織設計から最後まで自動で進め、ログも残す）."""
+    from ai_company.secretary_console import run_request
+
+    run_request(goal, runner=runner)
+
+
+def resume_cmd(
+    project: str | None = typer.Option(None, "--project", help="案件 ID（省略時は最新の進行中）"),
+) -> None:
+    """進行中の案件の続きを進める（直近のランナーで。ログも残す）."""
+    from ai_company.secretary_console import latest_active_project, run_resume
+
+    pid = project or latest_active_project()
+    if pid is None:
+        console.print("進行中の案件はありません。依頼は: ai-company \"依頼文\"", markup=False)
+        raise typer.Exit(code=0)
+    run_resume(pid)
+
+
+def answer_cmd(
+    number: int = typer.Argument(..., help="確認事項の番号（#n）"),
+    answer: str = typer.Argument(..., help="社長の回答"),
+    project: str | None = typer.Option(None, "--project", help="案件 ID（省略時は最新）"),
+) -> None:
+    """社長への確認事項に答える（すべて答えたら「続き」で進む）."""
+    from ai_company.secretary_console import run_answer
+
+    run_answer(number, answer, project_id=project)
+    with session_scope() as session:
+        from ai_company.db.models import Project
+        from ai_company.services.meeting_questions import numbered_meeting_questions
+
+        proj = (
+            session.get(Project, project)
+            if project
+            else session.scalar(select_latest_project())
+        )
+        if proj is not None and not numbered_meeting_questions(session, proj.id):
+            console.print("確認事項はすべて回答済みです。続きは: ai-company 続き", markup=False)
+
+
+def select_latest_project() -> Any:
+    from sqlalchemy import select
+
+    from ai_company.db.models import Project
+
+    return select(Project).order_by(Project.created_at.desc()).limit(1)
+
+
+def export_cmd(
+    project: str | None = typer.Option(None, "--project", help="案件 ID（省略時は最新）"),
+) -> None:
+    """案件フォルダの project.json を最新にして、フォルダの場所を表示する（コピーで書き出し）."""
+    from ai_company.db.models import Project
+    from ai_company.services.project_dirs import export_project
+
+    with session_scope() as session:
+        proj = session.get(Project, project) if project else session.scalar(
+            select_latest_project()
+        )
+        if proj is None:
+            console.print("案件が見つかりません", markup=False)
+            raise typer.Exit(code=2)
+        path = export_project(session, proj.id)
+    if path is None:
+        console.print("書き出せませんでした", markup=False)
+        raise typer.Exit(code=2)
+    console.print(f"書き出しました: {path}", markup=False)
+    console.print(
+        f"このフォルダをコピーすれば、案件一式を持ち出せます: {path.parent}", markup=False
+    )
+
+
+for _name in ("書き出し", "export"):
+    app.command(_name)(export_cmd)
+for _name in ("依頼", "request"):
+    app.command(_name)(request_cmd)
+for _name in ("続き", "resume"):
+    app.command(_name)(resume_cmd)
+for _name in ("回答", "answer"):
+    app.command(_name)(answer_cmd)
+app.command("状況")(status_cmd)
+app.command("対話", help="秘書との対話（引数なしの ai-company と同じ）")(
+    lambda: __import__("ai_company.secretary_console", fromlist=["run_console"]).run_console()
+)
 
 
 if __name__ == "__main__":

@@ -46,6 +46,9 @@ def tmp_env(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Iterator[Path]:
     # Same for the org design (動的組織): the shipped default is on; tests of it
     # enable it explicitly (tests/test_org_design.py).
     settings["org_design"]["enabled"] = False
+    # Project folders are created as shipped, but without `git init` (speed);
+    # tests/test_project_dirs.py covers the git repo in work/.
+    settings["projects"]["git_init"] = False
     settings_path.write_text(yaml.safe_dump(settings, allow_unicode=True), encoding="utf-8")
 
     clear_config_cache()

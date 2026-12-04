@@ -30,6 +30,7 @@ from typing import Any, TextIO
 _lock = threading.Lock()
 _fh: TextIO | None = None
 _path: Path | None = None
+_project_ids: list[str] = []
 
 STDOUT_HEAD_CHARS = 4_000
 STDERR_MAX_CHARS = 20_000
@@ -160,13 +161,34 @@ def open_log(path: Path, *, command: str, argv: list[str] | None = None) -> Path
     return path
 
 
+def set_project(project_id: str | None) -> None:
+    """The run belongs to this project: a copy goes to its folder's logs/ on close."""
+    if project_id and _fh is not None and project_id not in _project_ids:
+        _project_ids.append(project_id)
+
+
 def close_log() -> None:
     global _fh, _path
     if _fh is not None:
         with _lock:
             _fh.close()
+    path = _path
     _fh = None
     _path = None
+    projects = list(_project_ids)
+    _project_ids.clear()
+    if path is None or not path.exists():
+        return
+    for project_id in projects:
+        try:
+            from ai_company.services.project_dirs import project_dir
+
+            base = project_dir(project_id)
+            if base is not None and (base / "logs").resolve() != path.parent.resolve():
+                (base / "logs").mkdir(parents=True, exist_ok=True)
+                shutil.copy2(path, base / "logs" / path.name)
+        except Exception:  # a copy failure must never break the command
+            pass
 
 
 def log_cursor_run(

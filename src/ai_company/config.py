@@ -168,7 +168,7 @@ class OrgDesignLimits(BaseModel):
 
 
 class OrgDesignConfig(BaseModel):
-    """動的組織（17_DYNAMIC_ORGANIZATION.md）: 依頼ごとに部・課・担当者を立ち上げる.
+    """動的組織（doc/17_DYNAMIC_ORGANIZATION.md）: 依頼ごとに部・課・担当者を立ち上げる.
 
     秘書室／企画課の組織設計 Worker（kind=org_design, 読み取り専用）が依頼に合う
     部・課・役割・ワークフローを JSON で出し、秘書が検証して案件に登録する。
@@ -198,6 +198,16 @@ class OrgDesignConfig(BaseModel):
     history_hints: int = Field(default=3, ge=0)
 
 
+class ProjectsConfig(BaseModel):
+    """案件フォルダ（<作業フォルダ>/projects/<案件>/）. エクスポートはフォルダのコピーで済む."""
+
+    # 担当 Worker の作業場所を案件フォルダの work/ にする。false なら従来どおり作業フォルダ
+    # （cursor_runner.workspace を指定したときはそちらが優先）
+    per_project_workspace: bool = True
+    # work/ を git リポジトリにする（変更の証跡と履歴のため）
+    git_init: bool = True
+
+
 class SettingsConfig(BaseModel):
     scheduler: SchedulerConfig = Field(default_factory=SchedulerConfig)
     worker: WorkerConfig = Field(default_factory=WorkerConfig)
@@ -209,6 +219,7 @@ class SettingsConfig(BaseModel):
     )
     executive_meeting: ExecutiveMeetingConfig = Field(default_factory=ExecutiveMeetingConfig)
     org_design: OrgDesignConfig = Field(default_factory=OrgDesignConfig)
+    projects: ProjectsConfig = Field(default_factory=ProjectsConfig)
 
 
 class BudgetValidationLimits(BaseModel):

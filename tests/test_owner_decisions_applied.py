@@ -20,6 +20,7 @@ from ai_company.services.department_orders import (
     write_department_deliverable,
 )
 from ai_company.services.policy_engine import evaluate_dispatch, permissions_for_role
+from ai_company.services.project_dirs import work_dir
 from ai_company.services.result_parser import parse_structured_result
 from ai_company.services.secretary import start_goal
 from tests.conftest import write_settings_override
@@ -107,7 +108,10 @@ def test_deliverable_written_under_docs_dept(db_session: Session, tmp_env: Path)
         "issues": ["価格未定"],
     }
     path = write_department_deliverable(task, payload)
-    assert path == tmp_env / "docs" / str(task.department_id) / f"{task.id}.md"
+    # 案件フォルダの work/ が作業場所（成果物もそこに置く）
+    work = work_dir(result.project.id)
+    assert work is not None and work.is_relative_to(tmp_env / "projects")
+    assert path == work / "docs" / str(task.department_id) / f"{task.id}.md"
     text = path.read_text(encoding="utf-8")
     assert "## 提案" in text
     assert "\x1b" not in text and "\r" not in text
@@ -151,7 +155,9 @@ def test_deliverable_path_refuses_escape(db_session: Session, tmp_env: Path) -> 
 
     outside = tmp_env.parent / "outside_target"
     outside.mkdir(exist_ok=True)
-    (tmp_env / "docs").symlink_to(outside, target_is_directory=True)
+    work = work_dir(result.project.id)
+    assert work is not None
+    (work / "docs").symlink_to(outside, target_is_directory=True)
     assert deliverable_path(task, load_config()) is None
     assert write_department_deliverable(task, {"summary": "x"}) is None
     assert json.loads(task.constraints)["work_order_document_error"] == "path_refused"

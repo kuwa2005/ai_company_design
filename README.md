@@ -18,23 +18,26 @@ curl -fsSL https://raw.githubusercontent.com/kuwa2005/ai_company_design/main/ins
 ```bash
 mkdir -p ~/workspace/my-app && cd ~/workspace/my-app && git init
 ai-company init && ai-company doctor
-ai-company start "小さなCLIツールを作る" --autonomous --runner mock
+ai-company                              # 秘書が「今日は何をしましょうか？」と聴きます
+ai-company "小さなCLIツールを作る"       # 依頼文だけで開始（組織設計→自律実行→ログ保存まで秘書が決める）
 ```
 
-はじめての方は **[ユーザーズマニュアル.md](./ユーザーズマニュアル.md)** を参照してください。
+案件ごとに `projects/<日付>_<案件名>_<ID>/` が作られ、成果物（`work/`）・議事録・ログ・検証記録・リリース候補・`project.json`（記録一式）がすべてそこに入ります。**エクスポートはこのフォルダをコピーするだけ**です（`ai-company 書き出し` で `project.json` を最新化）。
+
+はじめての方は **[ユーザーズマニュアル.md](./doc/ユーザーズマニュアル.md)** を参照してください。
 
 ## まず読む（利用者向け）
 
 | 文書 | 内容 |
 |------|------|
-| **[概要.md](./概要.md)** | 何の製品か・設計の核 |
-| **[なにができる.md](./なにができる.md)** | 機能一覧とできないこと |
-| **[使用説明書.md](./使用説明書.md)** | インストール〜日常操作〜例外対応 |
-| [OPERATING_FLOW.md](./OPERATING_FLOW.md) | 人のコマンドと機械が回す範囲（1枚） |
-| **[ユーザーズマニュアル.md](./ユーザーズマニュアル.md)** | できること・インストール・使用例・成果物の例（はじめての人向け） |
+| **[概要.md](./doc/概要.md)** | 何の製品か・設計の核 |
+| **[なにができる.md](./doc/なにができる.md)** | 機能一覧とできないこと |
+| **[使用説明書.md](./doc/使用説明書.md)** | インストール〜日常操作〜例外対応 |
+| [OPERATING_FLOW.md](./doc/OPERATING_FLOW.md) | 人のコマンドと機械が回す範囲（1枚） |
+| **[ユーザーズマニュアル.md](./doc/ユーザーズマニュアル.md)** | できること・インストール・使用例・成果物の例（はじめての人向け） |
 
 > **注意：Goal（依頼文）に機密情報や顧客名を書かないでください。**
-> Goal は DB・議事録・Worker のプロンプト（外部の LLM）に使われます。パスワード・APIキー・接続文字列・既知のトークン形式・メールアドレス・電話番号は、プロンプトや議事録に出す前に**決まったパターンで**伏せ字にします。顧客名・個人名・社内の案件名など、パターンに当たらない語は **`.ai_company/redact_terms.txt`（伏せ字語リスト）に登録したものだけ**が置き換わり、それ以外はそのまま送られます（[使用説明書.md](./使用説明書.md) §4.2）。また DB には入力どおりに保存されます。依頼文は「顧客A社向け」のように匿名化して書いてください。
+> Goal は DB・議事録・Worker のプロンプト（外部の LLM）に使われます。パスワード・APIキー・接続文字列・既知のトークン形式・メールアドレス・電話番号は、プロンプトや議事録に出す前に**決まったパターンで**伏せ字にします。顧客名・個人名・社内の案件名など、パターンに当たらない語は **`.ai_company/redact_terms.txt`（伏せ字語リスト）に登録したものだけ**が置き換わり、それ以外はそのまま送られます（[使用説明書.md](./doc/使用説明書.md) §4.2）。また DB には入力どおりに保存されます。依頼文は「顧客A社向け」のように匿名化して書いてください。
 
 ## コンセプト
 
@@ -95,7 +98,7 @@ Judge
 
 - 組織図の定義は `src/ai_company/org.py` にあります。上申（エスカレーション）はロールの `reports_to` で決まり、**各部の担当は自部の部長へ上がります**（担当 → 課長（いれば）→ 部長 → 社長）。たとえば営業担当の失敗は営業部長が、品質保証部の判定の失敗は品質保証部長が判断します。部長の判断は読み取り専用の短命 Worker（`kind=replan`）です。組織図と上申経路がずれていると `ai-company org` に警告が出ます（`validate_org`）。
 - 重役会議の決議から、招集された部に**部門作業指示（Work Order）**を起票します（`kind=department_work`）。文書だけを作る読み取り専用のタスクで、コードは変更しません。起票の上限は `config/settings.yaml` の `meeting_resolutions` で決めます。
-- 議事録は `.ai_company/meetings/<project_id>_kickoff.md` に保存されます。
+- 議事録は `projects/<案件>/minutes/<project_id>_kickoff.md` に保存されます。
 
 **招集の判断（キーワードの強弱）**：営業部・マーケティング部の招集語は、強い語と弱い語に分かれています。
 
@@ -103,7 +106,7 @@ Judge
 - 弱い語（「サービス」「ユーザー」「顧客」「企画」「見積」「課金」「市場」「ブランド」「SaaS」など）は、依頼文に**社内向けの目印**（社内・社員向け・自社用・部内・internal など）があると無視します。社内ツールの依頼で営業・マーケが呼ばれないようにするためです。
 - **社外向けの目印**（社外・他社・顧客向け・お客様・取引先・外販・一般公開・外部提供など）があれば、「社内」の語があっても社外向けとして扱い、営業部を招集します。
 - **社外販売の同時招集**：社外に売る・提供する依頼（営業部の強い語、または社外向けの目印があり、社内向けではないもの）では、依頼文に該当する語が無くても**法務部**（契約・利用規約・個人情報）、**マーケティング部**（価値提案・価格）、**運用保守部**（本番運用・障害対応・保守。インフラ課が本番環境・監視・バックアップの計画を作る）も招集します。
-- 判定は語の一致です。この判定は**下限**で、会議の後に**招集見直し**（秘書室／推進課の読み取り専用 Worker、`kind=attendance_review`）が、欠席した部のうち必要な部を追加招集します（追加のみ・既定上限 2 部・失敗時はキーワード判定のまま）。全部長を確実に呼ぶときは `--all-departments` を使います。詳細は [使用説明書.md](./使用説明書.md) §5.1・§5.2。
+- 判定は語の一致です。この判定は**下限**で、会議の後に**招集見直し**（秘書室／推進課の読み取り専用 Worker、`kind=attendance_review`）が、欠席した部のうち必要な部を追加招集します（追加のみ・既定上限 2 部・失敗時はキーワード判定のまま）。全部長を確実に呼ぶときは `--all-departments` を使います。詳細は [使用説明書.md](./doc/使用説明書.md) §5.1・§5.2。
 
 追加した CLI:
 
@@ -138,7 +141,7 @@ ai-company decide 1 "価格は月額500円/人で進める" # 確認事項 #1 �
 
 ### 部長所見（既定オン）
 
-`config/settings.yaml` の `executive_meeting.head_llm.enabled`（既定 `true`）がオンのとき、招集された部（営業・マーケティング・法務・運用保守）の部長を、短命の読み取り専用 Worker（`kind=head_brief`）として Queue → Scheduler → Cost Governor 経由で呼びます。部長は自部門の Work Order を提案します。秘書が検証（自部門の課・担当ロールだけ、上限内）してから起票します。所見が使えない場合（解析不能・全件却下・リトライ上限）は、会議のテンプレートで起票します。所見は `.ai_company/meetings/<project_id>_kickoff_heads.md` に追記されます。
+`config/settings.yaml` の `executive_meeting.head_llm.enabled`（既定 `true`）がオンのとき、招集された部（営業・マーケティング・法務・運用保守）の部長を、短命の読み取り専用 Worker（`kind=head_brief`）として Queue → Scheduler → Cost Governor 経由で呼びます。部長は自部門の Work Order を提案します。秘書が検証（自部門の課・担当ロールだけ、上限内）してから起票します。所見が使えない場合（解析不能・全件却下・リトライ上限）は、会議のテンプレートで起票します。所見は `projects/<案件>/minutes/<project_id>_kickoff_heads.md` に追記されます。
 
 - **権限**：部長ロール（`qa_director` / `sales_director` / `marketing_director` / `legal_director` / `operations_director`）の読み取り専用プロファイル（`code.read` / `validation.read` / `project.report`）は、既定の `config/permissions.yaml` に同梱しています。`enabled: true` にすると部長 Worker が実際に呼ばれ、**Goal が部長のプロンプトにも送られます**（伏せ字化はパターン依存。上の注意を参照）。プロファイルを消した部長はスキップされ、テンプレートで起票されます。
 
@@ -204,41 +207,41 @@ ai-company start "優秀なWeb勤怠を作って" --autonomous --runner mock
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
-詳しい手順・例外対応は **[使用説明書.md](./使用説明書.md)** を参照してください。
+詳しい手順・例外対応は **[使用説明書.md](./doc/使用説明書.md)** を参照してください。
 
 ワンライン導入は冒頭の「インストール（ワンライン）」を参照してください（`install.sh`）。上の手順はリポジトリを clone して開発する場合です。
 
 予算デフォルトは **$0（Cursor 月額プラン内想定）** です。追加USD枠は設けず、暴走防止は `max_runs` / 同時Worker上限で行います。時間枠の上限（hourly / daily の `max_runs`・`max_cost_usd`）に達すると、自動実行は「予算待ち（時間枠の上限）」で停止し、再開できる見込み時刻を案内します。
 
-将来マイルストーン: **M11 Local Multi-Project Web UI**（ローカル複数案件、CLI 必須運用からの脱却。詳細は `10_IMPLEMENTATION_ROADMAP.md`）。
+将来マイルストーン: **M11 Local Multi-Project Web UI**（ローカル複数案件、CLI 必須運用からの脱却。詳細は `doc/10_IMPLEMENTATION_ROADMAP.md`）。
 
 ## ZIP内の読む順番
 
 ### 利用者
 
-1. `概要.md`
-2. `なにができる.md`
-3. `使用説明書.md`
-4. `OPERATING_FLOW.md`
+1. `doc/概要.md`
+2. `doc/なにができる.md`
+3. `doc/使用説明書.md`
+4. `doc/OPERATING_FLOW.md`
 
 ### 設計・実装者
 
-1. `00_START_HERE.md`
-2. `01_PRODUCT_VISION.md`
-3. `02_SYSTEM_ARCHITECTURE.md`
-4. `03_SECRETARY_AGENT.md`
-5. `04_TASK_QUEUE_AND_SCHEDULER.md`
-6. `05_COST_GOVERNOR.md`
-7. `06_CURSOR_WORKER_LIFECYCLE.md`
-8. `07_DATA_MODEL.md`
-9. `08_PERMISSION_APPROVAL_AUDIT.md`
-10. `09_CLI_AND_USER_EXPERIENCE.md`
-11. `10_IMPLEMENTATION_ROADMAP.md`
-12. `11_MVP_ACCEPTANCE_TESTS.md`
-13. `12_SECURITY_AND_FAILURE_MODES.md`
-14. `14_NO_LOOK_DEVELOPMENT.md`
-15. `15_VALIDATION_ORCHESTRATION.md`
-16. `16_MILESTONE_IMPACT_ANALYSIS.md`
-17. `13_FUTURE_EXTENSIONS.md`
+1. `doc/00_START_HERE.md`
+2. `doc/01_PRODUCT_VISION.md`
+3. `doc/02_SYSTEM_ARCHITECTURE.md`
+4. `doc/03_SECRETARY_AGENT.md`
+5. `doc/04_TASK_QUEUE_AND_SCHEDULER.md`
+6. `doc/05_COST_GOVERNOR.md`
+7. `doc/06_CURSOR_WORKER_LIFECYCLE.md`
+8. `doc/07_DATA_MODEL.md`
+9. `doc/08_PERMISSION_APPROVAL_AUDIT.md`
+10. `doc/09_CLI_AND_USER_EXPERIENCE.md`
+11. `doc/10_IMPLEMENTATION_ROADMAP.md`
+12. `doc/11_MVP_ACCEPTANCE_TESTS.md`
+13. `doc/12_SECURITY_AND_FAILURE_MODES.md`
+14. `doc/14_NO_LOOK_DEVELOPMENT.md`
+15. `doc/15_VALIDATION_ORCHESTRATION.md`
+16. `doc/16_MILESTONE_IMPACT_ANALYSIS.md`
+17. `doc/13_FUTURE_EXTENSIONS.md`
 18. `config/`
 19. `prompts/`

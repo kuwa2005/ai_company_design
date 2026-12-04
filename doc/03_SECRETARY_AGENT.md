@@ -137,7 +137,7 @@ validation_request:
 - 部門作業指示（起票したもの／見送ったものと理由）
 - 社長に判断してほしいこと（open questions）
 
-保存先は `.ai_company/meetings/<project_id>_kickoff.md` です。部長所見（head_llm）を有効にした場合は、`<project_id>_kickoff_heads.md` に部長ごとの所見が追記されます。
+保存先は `projects/<案件>/minutes/<project_id>_kickoff.md` です。部長所見（head_llm）を有効にした場合は、`<project_id>_kickoff_heads.md` に部長ごとの所見が追記されます。
 
 「社長に判断してほしいこと」は、`ai-company status` に `会議の確認事項 #n` として表示されます（部長所見の確認事項も末尾に加わります）。社長が `ai-company decide <番号> "<回答>"` で回答すると、監査イベント `meeting_question_resolved` に記録され、status から消えます。番号は振り直されません。回答の反映先は §8.5 を参照してください。`ai-company meeting "<依頼>"` を使うと、DB とファイルに書かずにプレビューできます。
 

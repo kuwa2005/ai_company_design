@@ -35,7 +35,6 @@ from ai_company.org import (
     org_unit_for_task,
     summon_hits,
 )
-from ai_company.paths import meetings_dir
 from ai_company.roles import format_role_label
 
 if TYPE_CHECKING:
@@ -435,8 +434,9 @@ def record_executive_meeting(
     from ai_company.services.audit import record_audit
 
     minutes.project_id = project_id
-    out_dir = meetings_dir()
-    out_dir.mkdir(parents=True, exist_ok=True)
+    from ai_company.services.project_dirs import minutes_dir
+
+    out_dir = minutes_dir(project_id)
     path = out_dir / f"{project_id}_kickoff.md"
     path.write_text(render_minutes_markdown(minutes), encoding="utf-8")
     minutes.path = path

@@ -73,7 +73,7 @@ meeting_resolutions:
 # 部長ロールの読み取り専用プロファイル（code.read / validation.read / project.report）は
 # config/permissions.yaml に同梱済み（社長承認 2026-11-18）。オンにすると Goal が部長のプロンプトにも送られる。
 # プロファイルが無い部長は起票せず、その部はテンプレートの Work Order にフォールバックする。
-# 動的組織（17_DYNAMIC_ORGANIZATION.md）: 依頼ごとに部・課・担当者を立ち上げる。
+# 動的組織（doc/17_DYNAMIC_ORGANIZATION.md）: 依頼ごとに部・課・担当者を立ち上げる。
 # 秘書室／企画課の組織設計 Worker（kind=org_design, 読み取り専用）が設計し、秘書が検証して登録する。
 # 不合格・失敗・リトライ上限では固定テンプレート（重役会議）で起票する。mock は常に固定テンプレート。
 org_design:
@@ -125,3 +125,10 @@ executive_meeting:
     estimated_cost: 0.05
     max_retries: 1
     max_wait_cycles: 3
+
+# 案件フォルダ（<作業フォルダ>/projects/<日付>_<案件名>_<ID>/）。1 案件 = 1 フォルダで、
+# 議事録・実行ログ・実行記録・成果物・リリース候補・project.json をまとめる。
+# エクスポートはこのフォルダをコピーするだけ（ai-company export で project.json を最新にできる）。
+projects:
+  per_project_workspace: true   # 担当 Worker の作業場所を案件フォルダの work/ にする
+  git_init: true                # work/ を git リポジトリにする（変更の証跡と履歴）

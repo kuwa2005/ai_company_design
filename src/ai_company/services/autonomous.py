@@ -307,10 +307,12 @@ def create_release_candidate(
     from ai_company.config import load_config
     from ai_company.services.closure_loops import CLOSURE_KINDS, closure_loops_finished
     from ai_company.services.policy import policy_snapshot
+    from ai_company.services.project_dirs import sub_dir
     from ai_company.services.secretary import project_delivery_phase
 
-    out_dir = executions_dir() / "release_candidates"
-    out_dir.mkdir(parents=True, exist_ok=True)
+    out_dir = sub_dir(
+        project.id, "release", fallback=executions_dir() / "release_candidates"
+    )
     path = out_dir / f"{project.id}.md"
     summary = human_summary(session, project_id=project.id)
     digest = exception_digest(session, project_id=project.id)
@@ -464,6 +466,12 @@ def create_release_candidate(
             project_id=project.id,
             deliverable_type=project_deliverable_type(session, project.id),
         )
+    from ai_company.services.project_dirs import export_project
+
+    try:
+        export_project(session, project.id)  # 案件フォルダの project.json を最新に
+    except Exception:  # the release must not fail on the export copy
+        pass
     return art
 
 

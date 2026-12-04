@@ -123,6 +123,6 @@ cat <<'EOS'
   ai-company init && ai-company doctor
   ai-company start "小さなCLIツールを作る" --autonomous --runner mock
 
-使い方: ユーザーズマニュアル.md（https://github.com/kuwa2005/ai_company_design）
+使い方: doc/ユーザーズマニュアル.md（https://github.com/kuwa2005/ai_company_design）
 実際の開発には Cursor Agent CLI（agent）のインストールとログインが必要です。
 EOS

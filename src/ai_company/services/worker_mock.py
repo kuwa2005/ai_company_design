@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 from ai_company.db.models import Execution, Task, Worker
 from ai_company.enums import TaskKind
 from ai_company.ids import new_id
-from ai_company.paths import executions_dir
 from ai_company.services.validation import (
     is_judge_task,
     is_validation_task,
@@ -41,7 +40,9 @@ def run_mock_worker(
     _mark_starting(session, task=task, worker=worker)
 
     exec_id = new_id("EXEC")
-    out_dir = executions_dir() / exec_id
+    from ai_company.services.project_dirs import executions_dir_for
+
+    out_dir = executions_dir_for(task.project_id) / exec_id
     out_dir.mkdir(parents=True, exist_ok=True)
     stdout_path = out_dir / "stdout.txt"
     stderr_path = out_dir / "stderr.txt"

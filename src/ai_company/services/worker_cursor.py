@@ -13,7 +13,7 @@ from ai_company.config import AppConfig, load_config
 from ai_company.db.models import Execution, Task, Worker
 from ai_company.enums import TaskKind
 from ai_company.ids import new_id
-from ai_company.paths import data_dir, executions_dir, project_root
+from ai_company.paths import data_dir, project_root
 from ai_company.services import runlog
 from ai_company.services.audit import record_audit
 from ai_company.services.cursor_runner import (
@@ -62,7 +62,9 @@ def run_cursor_worker(
     _mark_starting(session, task=task, worker=worker)
 
     exec_id = new_id("EXEC")
-    out_dir = executions_dir() / exec_id
+    from ai_company.services.project_dirs import executions_dir_for
+
+    out_dir = executions_dir_for(task.project_id) / exec_id
     out_dir.mkdir(parents=True, exist_ok=True)
     stdout_path = out_dir / "stdout.txt"
     stderr_path = out_dir / "stderr.txt"
@@ -72,6 +74,11 @@ def run_cursor_worker(
         timeout = float(cfg.cursor_runner.timeout_minutes) * 60.0
 
     workspace = Path(cfg.cursor_runner.workspace or str(project_root()))
+    if not cfg.cursor_runner.workspace and cfg.settings.projects.per_project_workspace:
+        # 案件フォルダの work/ で作業する（成果物も履歴も案件フォルダに残る）
+        from ai_company.services.project_dirs import work_dir
+
+        workspace = work_dir(task.project_id) or workspace
     wt = None
     allow_writes = role_allows_writes(cfg, worker.role, task)
     if allow_writes and getattr(cfg.cursor_runner, "use_worktrees", False):

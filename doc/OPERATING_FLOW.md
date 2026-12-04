@@ -6,7 +6,7 @@
 
 ```text
 社長: start "依頼"
-  → 秘書: 計画 → 重役会議（部長を招集）→ 議事録 .ai_company/meetings/<id>_kickoff.md
+  → 秘書: 計画 → 重役会議（部長を招集）→ 議事録 projects/<案件>/minutes/<id>_kickoff.md
   → 各タスクに 部/課 を記録して起票
   → 招集した部に部門作業指示（Work Order, kind=department_work, 文書のみ）を起票
   → （head_llm オン時＝既定）部長所見（head_brief）→ 秘書が検証して Work Order を起票／失敗・待ちすぎはテンプレートへ

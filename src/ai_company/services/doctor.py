@@ -101,7 +101,7 @@ SANDBOX_HINT = (
     "Cursor's sandbox cannot start on this PC (often AppArmor restricting "
     "unprivileged user namespaces on Ubuntu 24.04+). Recommended: allow it per "
     "Cursor's troubleshooting guide, with your administrator. "
-    "See 使用説明書.md §7.14"
+    "See doc/使用説明書.md §7.14"
 )
 
 

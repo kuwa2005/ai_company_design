@@ -593,6 +593,10 @@ def deliverable_path(task: Task, config: AppConfig | None = None) -> Path | None
     if sub.is_absolute() or ".." in sub.parts or not sub.parts:
         return None
     root = project_root()
+    if cfg.settings.projects.per_project_workspace:
+        from ai_company.services.project_dirs import work_dir
+
+        root = work_dir(task.project_id) or root
     base = root.joinpath(*sub.parts)
     target = base / dept / f"{task.id}.md"
     # Symlinks anywhere on the way could redirect the write outside the project.
@@ -656,8 +660,14 @@ def write_department_deliverable(
         data["work_order_document_error"] = single_line(type(exc).__name__)
         task.constraints = json.dumps(data, ensure_ascii=False)
         return None
+    # 担当 Worker から見た相対パス（案件フォルダの work/、なければ作業フォルダ）
+    base = project_root()
+    if cfg.settings.projects.per_project_workspace:
+        from ai_company.services.project_dirs import work_dir
+
+        base = work_dir(task.project_id) or base
     try:
-        rel = target.relative_to(project_root()).as_posix()
+        rel = target.relative_to(base).as_posix()
     except ValueError:
         rel = str(target)
     data["work_order_document_path"] = rel

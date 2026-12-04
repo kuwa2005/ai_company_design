@@ -36,3 +36,6 @@ htmlcov/
 *.swp
 .DS_Store
 *:Zone.Identifier
+
+# 案件フォルダ（案件ごとの成果物・議事録・ログ）
+/projects/

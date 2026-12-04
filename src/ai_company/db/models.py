@@ -261,7 +261,7 @@ class JudgeDecision(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
 
 
-# --- 動的組織（17_DYNAMIC_ORGANIZATION.md） ---------------------------------
+# --- 動的組織（doc/17_DYNAMIC_ORGANIZATION.md） ---------------------------------
 # 案件ごとに立ち上げた部・課・役割。案件の完了で dissolved_at が入る（解散）。
 
 

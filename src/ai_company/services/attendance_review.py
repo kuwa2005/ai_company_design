@@ -33,7 +33,6 @@ from sqlalchemy import select
 from ai_company.config import AppConfig, load_config
 from ai_company.enums import TaskKind, TaskStatus
 from ai_company.org import DEPARTMENTS, department_by_id
-from ai_company.paths import meetings_dir
 from ai_company.services.redact import redact_text, single_line
 
 if TYPE_CHECKING:
@@ -447,8 +446,9 @@ def _append_minutes(
     task: Task, decision: AttendanceDecision, *, summary: str, fallback: str | None
 ) -> None:
     from ai_company.services.head_briefs import _md_inline
+    from ai_company.services.project_dirs import minutes_dir
 
-    path = meetings_dir() / f"{task.project_id}_kickoff_attendance.md"
+    path = minutes_dir(task.project_id) / f"{task.project_id}_kickoff_attendance.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     lines = ["# 重役会議 招集見直し（追記）", ""]
     if fallback:

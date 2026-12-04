@@ -49,6 +49,7 @@ def get_engine(url: str | None = None, *, echo: bool = False) -> Engine:
 
     if url.startswith("sqlite:///") and "mode=memory" not in url:
         migrate_additive_columns(engine)
+        create_added_tables(engine)
         _engine = engine
         _SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False, future=True)
     elif url == "sqlite:///:memory:" or "mode=memory" in url:
@@ -84,6 +85,25 @@ def _is_duplicate_column_error(exc: BaseException) -> bool:
         return True
     msg = str(exc).lower()
     return "duplicate column" in msg or "already exists" in msg
+
+
+# Tables added after the baseline schema. An existing DB gets them at engine
+# start (not only via ``init_db``), so commands that skip ``init`` — status,
+# scheduler continue, the secretary console — work right after an update.
+_ADDED_TABLES = ("org_units", "org_roles", "org_history")
+
+
+def create_added_tables(engine: Engine) -> list[str]:
+    """Create tables added by later versions in an existing DB (idempotent)."""
+    have = set(inspect(engine).get_table_names())
+    if "projects" not in have:
+        return []  # fresh DB: ``init_db`` creates everything
+    missing = [name for name in _ADDED_TABLES if name not in have]
+    if missing:
+        Base.metadata.create_all(
+            engine, tables=[Base.metadata.tables[name] for name in missing]
+        )
+    return missing
 
 
 def migrate_additive_columns(engine: Engine) -> list[str]:

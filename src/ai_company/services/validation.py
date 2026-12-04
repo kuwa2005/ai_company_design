@@ -288,7 +288,6 @@ def record_validation_result(
 ) -> ValidationResult:
 
     from ai_company.db.models import Artifact
-    from ai_company.paths import executions_dir
 
     plan_id = validation_task.validation_plan_id
     if not plan_id:
@@ -309,7 +308,9 @@ def record_validation_result(
     session.flush()
 
     # Persist evidence artifact for No-look provenance (M4)
-    out_dir = executions_dir() / (execution_id or result.id)
+    from ai_company.services.project_dirs import executions_dir_for
+
+    out_dir = executions_dir_for(validation_task.project_id) / (execution_id or result.id)
     out_dir.mkdir(parents=True, exist_ok=True)
     evidence_path = out_dir / f"evidence_{result.review_type}.json"
     import json

@@ -36,7 +36,6 @@ from sqlalchemy import select
 from ai_company.config import AppConfig, load_config
 from ai_company.enums import TaskKind, TaskStatus
 from ai_company.org import DEPARTMENTS, department_by_id, org_unit_ids_for_task, section_by_id
-from ai_company.paths import meetings_dir
 from ai_company.roles import format_role_label
 from ai_company.services.redact import redact_obj as _redact_obj
 from ai_company.services.redact import redact_text as _redact_text
@@ -557,7 +556,9 @@ def _append_heads_minutes(
     task: Task, brief: dict[str, Any], decision: HeadBriefDecision, *, fallback: str | None
 ) -> None:
     dept = department_by_id(str(task.department_id))
-    path = meetings_dir() / f"{task.project_id}_kickoff_heads.md"
+    from ai_company.services.project_dirs import minutes_dir
+
+    path = minutes_dir(task.project_id) / f"{task.project_id}_kickoff_heads.md"
     path.parent.mkdir(parents=True, exist_ok=True)
     lines: list[str] = []
     if not path.exists():

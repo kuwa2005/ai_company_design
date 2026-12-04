@@ -44,6 +44,10 @@ def create_project(
     )
     session.add(project)
     session.flush()
+    from ai_company.config import load_config
+    from ai_company.services.project_dirs import ensure_project_dir
+
+    ensure_project_dir(project, git_init=load_config().settings.projects.git_init)
     record_audit(
         session,
         event_type="project_created",

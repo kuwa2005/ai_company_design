@@ -15,8 +15,8 @@ from sqlalchemy.orm import Session
 
 from ai_company.config import AppConfig, load_config
 from ai_company.enums import TaskKind
-from ai_company.paths import meetings_dir
 from ai_company.services.head_briefs import apply_head_brief, validate_head_brief
+from ai_company.services.project_dirs import minutes_dir
 from ai_company.services.result_parser import parse_head_brief_result
 from tests.test_head_briefs import _brief, _legal_brief_task, _of_kind, _parsed, _units
 
@@ -73,7 +73,8 @@ def test_minutes_escape_and_redact_head_output(db_session: Session, tmp_env: Pat
         handoff_requests=[{"to_department_id": "development", "request": "ログ\n## 偽"}],
     )
     apply_head_brief(db_session, task=task, payload=payload)
-    md = (meetings_dir() / f"{task.project_id}_kickoff_heads.md").read_text(encoding="utf-8")
+    minutes_md = minutes_dir(task.project_id) / f"{task.project_id}_kickoff_heads.md"
+    md = minutes_md.read_text(encoding="utf-8")
     lines = md.splitlines()
     # only the secretary-written headings exist
     assert [ln for ln in lines if ln.startswith("#")] == [

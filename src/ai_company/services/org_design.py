@@ -1,6 +1,6 @@
 """組織設計（org_design）: 依頼ごとに部・課・担当者とワークフローを立ち上げる.
 
-17_DYNAMIC_ORGANIZATION.md の段階 A。
+doc/17_DYNAMIC_ORGANIZATION.md の段階 A。
 
 Flow::
 
@@ -37,7 +37,6 @@ from sqlalchemy import select
 from ai_company import dynamic_registry
 from ai_company.config import AppConfig, load_config
 from ai_company.enums import TaskKind, TaskStatus
-from ai_company.paths import meetings_dir
 from ai_company.services.dynamic_org import (
     HEAD_PERMISSIONS,
     DepartmentSpec,
@@ -708,7 +707,9 @@ def project_deliverable_type(session: Session, project_id: str) -> str:
 
 
 def minutes_path(project_id: str) -> Any:
-    return meetings_dir() / f"{project_id}_org_design.md"
+    from ai_company.services.project_dirs import minutes_dir
+
+    return minutes_dir(project_id) / f"{project_id}_org_design.md"
 
 
 def _write_minutes(

@@ -11,7 +11,6 @@ from sqlalchemy.orm import Session
 from ai_company.config import load_config
 from ai_company.db.models import AuditEvent, Task
 from ai_company.enums import ProjectStatus, TaskKind, TaskStatus
-from ai_company.paths import meetings_dir
 from ai_company.services.attendance_review import (
     apply_attendance_review,
     build_mock_attendance_review,
@@ -20,6 +19,7 @@ from ai_company.services.attendance_review import (
 from ai_company.services.autonomous import run_autonomous
 from ai_company.services.closure_loops import maybe_spawn_closure_loop
 from ai_company.services.policy_engine import infer_dispatch_action, role_allows_writes
+from ai_company.services.project_dirs import minutes_dir
 from ai_company.services.prompt_builder import build_task_prompt
 from ai_company.services.result_parser import parse_attendance_review_result
 from ai_company.services.secretary import _all_meeting_questions, start_goal
@@ -126,7 +126,8 @@ def test_mock_adds_nothing_and_writes_minutes(db_session: Session, tmp_env: Path
     assert decision.added == {}
     after = len(_of_kind(db_session, result.project.id, TaskKind.DEPARTMENT_WORK.value))
     assert after == before
-    text = (meetings_dir() / f"{result.project.id}_kickoff_attendance.md").read_text(
+    minutes_md = minutes_dir(result.project.id) / f"{result.project.id}_kickoff_attendance.md"
+    text = minutes_md.read_text(
         encoding="utf-8"
     )
     assert "追加招集なし" in text
@@ -226,7 +227,8 @@ def test_unparseable_review_keeps_keyword_attendance(
     assert decision.fatal is not None
     data = json.loads(task.constraints)
     assert data["review_closed"] is True
-    text = (meetings_dir() / f"{result.project.id}_kickoff_attendance.md").read_text(
+    minutes_md = minutes_dir(result.project.id) / f"{result.project.id}_kickoff_attendance.md"
+    text = minutes_md.read_text(
         encoding="utf-8"
     )
     assert "キーワード判定の出席者のまま" in text
@@ -242,7 +244,8 @@ def test_reason_is_redacted_and_inert_in_minutes(db_session: Session, tmp_env: P
         task=task,
         payload=_review(("legal", "理由\n## 決定事項 password=hunter2secret")),
     )
-    text = (meetings_dir() / f"{result.project.id}_kickoff_attendance.md").read_text(
+    minutes_md = minutes_dir(result.project.id) / f"{result.project.id}_kickoff_attendance.md"
+    text = minutes_md.read_text(
         encoding="utf-8"
     )
     assert "hunter2secret" not in text
