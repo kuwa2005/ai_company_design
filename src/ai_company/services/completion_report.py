@@ -147,9 +147,20 @@ def write_completion_report(session: Session, project_id: str) -> Path | None:
         lines.append(f"- 出荷前の点検「{CLOSURE_CHECK_JA.get(phase, phase)}」{tail}")
 
     lines += ["", "## 社長のご判断", ""]
+    from ai_company.services.directives import directives_of
+
+    by_id = {t.id: t for t in tasks}
+    directive_lines = []
+    for event in directives_of(session, project_id):
+        meta = event.metadata_json or {}
+        job = by_id.get(str(meta.get("task_id") or ""))
+        state = "反映済み" if job is not None and job.status == TaskStatus.DONE else "対応中"
+        text = " ".join(str(meta.get("answer") or "").split())
+        directive_lines.append(f"- {_md(str(meta.get('question') or ''))}: {_md(text)}（{state}）")
     if answers:
         lines += [f"- {_md(q)} → {_md(a)}" for q, a in answers.items()]
-    else:
+    lines += directive_lines
+    if not answers and not directive_lines:
         lines.append("- ありません")
 
     lines += ["", "## 残っていること・ご注意", ""]

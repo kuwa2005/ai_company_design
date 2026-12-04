@@ -1310,6 +1310,37 @@ def close_cmd(
                   markup=False)
 
 
+def directive_cmd(
+    text: str = typer.Argument(..., help="社長の追加指示（追加・変更・手直し）"),
+    project: str | None = typer.Option(None, "--project", help="案件 ID（省略時は最新の案件）"),
+) -> None:
+    """進行中・完了済みの案件に指示を足す。担当者に作業を 1 件割り当て、検証を通す."""
+    from ai_company.db.models import Project
+    from ai_company.services.directives import add_directive
+
+    with session_scope() as session:
+        proj = (
+            session.get(Project, project) if project else session.scalar(select_latest_project())
+        )
+        if proj is None:
+            console.print("案件がありません。依頼は: ai-company \"依頼文\"", markup=False)
+            raise typer.Exit(code=2)
+        try:
+            result = add_directive(session, proj.id, text)
+        except ValueError as exc:
+            console.print(str(exc), markup=False)
+            raise typer.Exit(code=2) from None
+        name = proj.name
+        number, reopened = result.number, result.reopened
+    tail = "（完了済みの案件を進行中に戻しました）" if reopened else ""
+    console.print(
+        f"案件「{name}」に追加指示 #{number} を受けました{tail}。進めるには: ai-company 続き",
+        markup=False,
+    )
+
+
+for _name in ("指示", "instruct"):
+    app.command(_name)(directive_cmd)
 for _name in ("閉じる", "close"):
     app.command(_name)(close_cmd)
 for _name in ("見積り", "estimate"):

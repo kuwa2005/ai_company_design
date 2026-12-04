@@ -325,25 +325,36 @@ def _org_context(session: Session, project_id: str, phase_key: str) -> str:
 
 def _gap_role(session: Session, task: Task, requested: str) -> tuple[str, dict[str, Any]]:
     """残件の担当と、引き継ぐ制約（資料案件なら資料レビューを付けるため）."""
+    return project_gap_role(session, task.project_id, requested)
+
+
+def project_gap_role(
+    session: Session, project_id: str | None, requested: str
+) -> tuple[str, dict[str, Any]]:
+    """案件に後から足す実装作業の担当（案件の担当者。解散済みなら開発部の実装ロール）."""
     from ai_company import dynamic_registry
     from ai_company.services.org_design import (
         project_default_worker_role,
         project_deliverable_type,
     )
 
-    dtype = project_deliverable_type(session, task.project_id)
+    dtype = project_deliverable_type(session, project_id) if project_id else ""
     extra: dict[str, Any] = {"deliverable_type": dtype, "gap_fix": True} if dtype else {}
     if requested in GAP_FIX_ROLES:
         return requested, extra
     dyn = dynamic_registry.get_role(requested)
     if (
         dyn is not None
-        and dyn.project_id == task.project_id
+        and dyn.project_id == project_id
         and dyn.layer != "manager"
         and not dyn.dissolved
     ):
         return requested, extra
-    default = project_default_worker_role(session, task.project_id)
+    default = project_default_worker_role(session, project_id) if project_id else None
+    if default and default not in GAP_FIX_ROLES:
+        dyn = dynamic_registry.get_role(default)
+        if dyn is not None and dyn.dissolved:  # 解散した組織の担当には振らない
+            default = None
     return default or "coding_worker", extra
 
 

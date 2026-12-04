@@ -23,6 +23,8 @@ _STATUS_WORDS: tuple[str, ...] = ("状況", "進捗", "どう", "status")
 _ANSWER_WORDS: tuple[str, ...] = ("回答", "答え", "確認事項", "answer")
 _APPROVAL_WORDS: tuple[str, ...] = ("承認", "approval")
 _ORG_WORDS: tuple[str, ...] = ("組織", "org")
+_DIRECTIVE_PREFIXES: tuple[str, ...] = ("指示 ", "指示　", "指示:", "指示：", "追加指示")
+_DIRECTIVE_WORDS: tuple[str, ...] = ("指示", "instruct")
 _CLOSE_WORDS: tuple[str, ...] = ("閉じる", "中止", "棚卸", "整理", "close")
 _REPORT_WORDS: tuple[str, ...] = ("報告", "日報", "全案件", "まとめ", "report")
 _HISTORY_WORDS: tuple[str, ...] = ("教訓", "実績", "過去の組織", "履歴", "history")
@@ -142,6 +144,8 @@ class SecretaryConsole:
             menu.add("resume", "続きを進める")
         if st.project_id:
             menu.add("status", "状況を見る")
+        if st.project_status in ("ACTIVE", "DONE"):
+            menu.add("directive", "この案件に指示を追加する（追加・変更・手直し）")
         if st.dynamic_org:
             menu.add("org", "この案件の組織を見る")
         if st.project_id:
@@ -214,6 +218,8 @@ class SecretaryConsole:
             return None
         if text.startswith(("依頼 ", "依頼　", "依頼:", "依頼：")):
             return "request"
+        if text.startswith(_DIRECTIVE_PREFIXES):
+            return "directive"
         if text.isdigit():
             action = menu.action_for(int(text))
             if action is None:
@@ -234,6 +240,7 @@ class SecretaryConsole:
                 (_APPROVAL_WORDS, "approval"),
                 (_STATUS_WORDS, "status"),
                 (_CLOSE_WORDS, "stocktake"),
+                (_DIRECTIVE_WORDS, "directive"),
                 (_REPORT_WORDS, "report"),
                 (_HISTORY_WORDS, "history"),
                 (_ORG_WORDS, "org"),
@@ -266,6 +273,8 @@ class SecretaryConsole:
             self._history()
         elif action == "stocktake":
             self._stocktake(st)
+        elif action == "directive":
+            self._directive(text, st)
         elif action == "ask":
             self._ask(text, st)
         elif action == "report":
@@ -319,6 +328,46 @@ class SecretaryConsole:
         for q, a in answers:
             self.say(f"  - {q.label}: {a}")
         return final
+
+    def _directive(self, text: str, st: _State) -> None:
+        """選択中の案件に社長の追加指示を足す（担当者への作業を 1 件起票）."""
+        from ai_company.db import session_scope
+        from ai_company.services.directives import add_directive
+
+        if st.project_id is None or st.project_status not in ("ACTIVE", "DONE"):
+            self.say("秘書: 指示を足せる案件がありません。新しい依頼として入力してください。")
+            return
+        body = text
+        for prefix in _DIRECTIVE_PREFIXES:
+            if body.startswith(prefix):
+                body = body[len(prefix):].strip(" 　:：")
+                break
+        else:
+            body = ""
+        if not body:
+            self.say(
+                f"秘書: 「{_short(st.project_name)}」への指示をどうぞ"
+                "（空のまま Enter でやめます）。"
+            )
+            body = self.ask("指示> ").strip()
+            if not body:
+                self.say("秘書: 取りやめました。")
+                return
+        try:
+            with session_scope() as session:
+                result = add_directive(session, st.project_id, body)
+                number, reopened = result.number, result.reopened
+        except ValueError as exc:
+            self.say(f"秘書: {exc}")
+            return
+        tail = "完了済みの案件を進行中に戻しました。" if reopened else ""
+        self.say(
+            f"秘書: 追加指示 #{number} を承りました。担当者に作業を 1 件割り当て、"
+            f"品質保証部の検証を通します。{tail}"
+        )
+        if self.confirm("秘書: いま進めますか？"):
+            self.say(f"秘書: 「{_short(st.project_name)}」を進めます（Ctrl+C で中断できます）。")
+            run_resume(st.project_id)
 
     def _stocktake(self, st: _State) -> None:
         """長く動いていない案件（無ければ選択中の案件）を、続けるか閉じるか聞く."""

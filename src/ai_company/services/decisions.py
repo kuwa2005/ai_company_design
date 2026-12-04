@@ -28,6 +28,7 @@ if TYPE_CHECKING:
 
 MEETING_QUESTION_RESOLVED = "meeting_question_resolved"
 DECISION_APPLIED = "president_decision_applied"
+PRESIDENT_DIRECTIVE = "president_directive"  # services.directives.DIRECTIVE_EVENT
 
 _MAX_DECISIONS_IN_PROMPT = 10
 _MAX_DECISION_CHARS = 300
@@ -67,13 +68,13 @@ class DecisionApplied:
 
 
 def president_decisions(session: Session, project_id: str) -> list[Decision]:
-    """Resolved meeting questions of the project, oldest first."""
+    """Resolved meeting questions and the president's directives, oldest first."""
     from ai_company.db.models import AuditEvent
 
     events = session.scalars(
         select(AuditEvent)
         .where(
-            AuditEvent.event_type == MEETING_QUESTION_RESOLVED,
+            AuditEvent.event_type.in_((MEETING_QUESTION_RESOLVED, PRESIDENT_DIRECTIVE)),
             AuditEvent.target_type == "project",
             AuditEvent.target_id == project_id,
         )
