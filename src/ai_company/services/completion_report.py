@@ -106,6 +106,20 @@ def write_completion_report(session: Session, project_id: str) -> Path | None:
     else:
         lines.append(f"作業 {len(done)}/{len(work)} 件が完了しています（未完了あり）。")
 
+    if str(project.status) == "DONE":
+        from ai_company.services.acceptance import accepted_at, accepted_note
+
+        when = accepted_at(session, project_id)
+        if when is not None:
+            note = accepted_note(session, project_id)
+            memo = f"（{_md(note)}）" if note else ""
+            lines.append(f"\n社長が {when:%Y-%m-%d %H:%M}（UTC）に**検収**しました{memo}。")
+        else:
+            lines.append(
+                "\n社長の**検収**をお待ちしています。受け取るなら `ai-company 検収`、"
+                "手直しは `ai-company 指示 \"…\"` でお知らせください。"
+            )
+
     lines += ["", "## 成果物", ""]
     wdir = work_dir(project_id)
     files = _deliverable_files(wdir)

@@ -25,6 +25,7 @@ _APPROVAL_WORDS: tuple[str, ...] = ("承認", "approval")
 _ORG_WORDS: tuple[str, ...] = ("組織", "org")
 _DIRECTIVE_PREFIXES: tuple[str, ...] = ("指示 ", "指示　", "指示:", "指示：", "追加指示")
 _DIRECTIVE_WORDS: tuple[str, ...] = ("指示", "instruct")
+_ACCEPT_WORDS: tuple[str, ...] = ("検収", "受け取", "受領", "accept")
 _CLOSE_WORDS: tuple[str, ...] = ("閉じる", "中止", "棚卸", "整理", "close")
 _REPORT_WORDS: tuple[str, ...] = ("報告", "日報", "全案件", "まとめ", "report")
 _HISTORY_WORDS: tuple[str, ...] = ("教訓", "実績", "過去の組織", "履歴", "history")
@@ -47,6 +48,7 @@ class _State:
     org_lines: list[str] = field(default_factory=list)
     has_history: bool = False
     stale: list[tuple[str, str, int]] = field(default_factory=list)  # (id, name, days)
+    awaiting_acceptance: bool = False  # 選択中の案件がリリース候補で、まだ検収していない
 
 
 @dataclass
@@ -122,6 +124,10 @@ class SecretaryConsole:
                 st.open_questions = numbered_meeting_questions(session, project.id)
                 st.dynamic_org = project_has_dynamic_org(session, project.id)
                 st.org_lines = org_brief_lines(session, project.id)
+                if project.status == ProjectStatus.DONE:
+                    from ai_company.services.acceptance import accepted_at
+
+                    st.awaiting_acceptance = accepted_at(session, project.id) is None
             st.pending_approvals = len(list_approvals(session, status="PENDING"))
             from ai_company.services.stocktake import stale_projects
 
@@ -136,6 +142,8 @@ class SecretaryConsole:
         active = st.project_status == "ACTIVE"
         if st.pending_approvals:
             menu.add("approval", f"承認待ちに答える（{st.pending_approvals} 件）")
+        if st.awaiting_acceptance:
+            menu.add("accept", "成果物を検収する（受け取る／手直しを指示）")
         if st.stale:
             menu.add("stocktake", f"長く動いていない案件を整理する（{len(st.stale)} 件）")
         if st.open_questions:
@@ -164,6 +172,8 @@ class SecretaryConsole:
             return "いま進行中の案件はありません。"
         state = "進行中" if st.project_status == "ACTIVE" else status_ja(st.project_status)
         extra = []
+        if st.awaiting_acceptance:
+            extra.append("社長の検収待ち")
         if st.open_questions:
             extra.append(f"確認事項 {len(st.open_questions)} 件")
         if st.pending_approvals:
@@ -239,6 +249,7 @@ class SecretaryConsole:
                 (_ANSWER_WORDS, "answer"),
                 (_APPROVAL_WORDS, "approval"),
                 (_STATUS_WORDS, "status"),
+                (_ACCEPT_WORDS, "accept"),
                 (_CLOSE_WORDS, "stocktake"),
                 (_DIRECTIVE_WORDS, "directive"),
                 (_REPORT_WORDS, "report"),
@@ -273,6 +284,8 @@ class SecretaryConsole:
             self._history()
         elif action == "stocktake":
             self._stocktake(st)
+        elif action == "accept":
+            self._accept(st)
         elif action == "directive":
             self._directive(text, st)
         elif action == "ask":
@@ -328,6 +341,35 @@ class SecretaryConsole:
         for q, a in answers:
             self.say(f"  - {q.label}: {a}")
         return final
+
+    def _accept(self, st: _State) -> None:
+        """リリース候補を社長が受け取る（検収）か、手直しを指示する."""
+        from ai_company.db import session_scope
+        from ai_company.services.acceptance import accept_project
+        from ai_company.services.completion_report import report_path
+
+        if st.project_id is None or not st.awaiting_acceptance:
+            self.say("秘書: 検収を待っている案件はありません。")
+            return
+        report = report_path(st.project_id)
+        self.say(f"秘書: 「{_short(st.project_name)}」はリリース候補です。")
+        if report is not None and report.exists():
+            self.say(f"      完了報告書: {report}")
+        self.say("  1) 受け取る（検収）  2) 手直しを指示する  3) あとで")
+        raw = self.ask("社長> ").strip()
+        if raw in ("1", "受け取る", "検収", "受け取ります"):
+            note = self.ask("秘書: ひとことあればどうぞ（空のまま Enter で省略）> ").strip()
+            try:
+                with session_scope() as session:
+                    accept_project(session, st.project_id, note=note)
+            except ValueError as exc:
+                self.say(f"秘書: {exc}")
+                return
+            self.say("秘書: 検収を記録しました。完了報告書にも書き加えました。お疲れさまでした。")
+        elif raw in ("2", "手直し", "指示"):
+            self._directive("", st)
+        else:
+            self.say("秘書: では、あとでお聞きします。")
 
     def _directive(self, text: str, st: _State) -> None:
         """選択中の案件に社長の追加指示を足す（担当者への作業を 1 件起票）."""

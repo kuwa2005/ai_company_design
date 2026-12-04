@@ -37,8 +37,9 @@ def test_quiet_run_still_reports_milestones(
     text = "\n".join(said)
     assert "件が品質保証部の検証を通りました" in text
     assert "仕上げの点検「" in text
-    assert said[-2] == "秘書: すべての点検が終わり、リリース候補になりました"
-    assert said[-1].startswith("秘書: 完了報告書をまとめました: ")
+    assert said[-3] == "秘書: すべての点検が終わり、リリース候補になりました"
+    assert said[-2].startswith("秘書: 完了報告書をまとめました: ")
+    assert "検収" in said[-1]
     # only on change: no line repeats back-to-back
     assert all(a != b for a, b in zip(said, said[1:], strict=False))
 

@@ -89,6 +89,7 @@ class MilestoneTracker:
             report = report_path(self.project_id)
             if report is not None and report.exists():
                 out.append(f"完了報告書をまとめました: {report}")
+                out.append("ご確認のうえ「検収」で受け取るか、「指示 …」で手直しをお知らせください")
         return out
 
 

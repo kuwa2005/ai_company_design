@@ -122,7 +122,14 @@ def build_briefing(session: Session, *, since: datetime | None = None) -> Briefi
     if other_asks:
         b.asks.append(f"止まっている作業の承認待ちが {len(other_asks)} 件あります")
 
+    from ai_company.services.acceptance import awaiting_acceptance
     from ai_company.services.stocktake import stale_projects
+
+    for p in awaiting_acceptance(session):
+        b.asks.append(
+            f"「{names[p.id]}」がリリース候補です。完了報告書をご確認のうえ、受け取るなら「検収」、"
+            "手直しは「指示 …」とお知らせください"
+        )
 
     for p, days in stale_projects(session):
         b.asks.append(
