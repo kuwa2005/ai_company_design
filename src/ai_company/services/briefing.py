@@ -97,9 +97,13 @@ def build_briefing(session: Session, *, since: datetime | None = None) -> Briefi
         select(Artifact).where(Artifact.kind == "release_candidate").order_by(Artifact.created_at)
     ).all():
         if after(art.created_at):
+            from ai_company.services.completion_report import report_path
+
+            report = report_path(art.project_id)
+            where = report if report is not None and report.exists() else art.path
             b.news.append(
                 f"「{names.get(art.project_id, art.project_id)}」がリリース候補になりました"
-                f"（{art.path}）"
+                f"（報告書: {where}）"
             )
     for h in session.scalars(select(OrgHistory).order_by(OrgHistory.created_at)).all():
         if after(h.created_at):

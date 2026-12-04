@@ -84,6 +84,11 @@ class MilestoneTracker:
             out.append(f"社長に確認したいことが出ました（{nums}）。あとでお聞きします")
         if now.status == "DONE" and prev.status != "DONE":
             out.append("すべての点検が終わり、リリース候補になりました")
+            from ai_company.services.completion_report import report_path
+
+            report = report_path(self.project_id)
+            if report is not None and report.exists():
+                out.append(f"完了報告書をまとめました: {report}")
         return out
 
 

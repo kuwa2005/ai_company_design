@@ -474,6 +474,12 @@ def create_release_candidate(
         export_project(session, project.id)  # 案件フォルダの project.json を最新に
     except Exception:  # the release must not fail on the export copy
         pass
+    try:
+        from ai_company.services.completion_report import write_completion_report
+
+        write_completion_report(session, project.id)  # 社長向けの 1 枚
+    except Exception:  # the release must not fail on the report
+        pass
     return art
 
 
