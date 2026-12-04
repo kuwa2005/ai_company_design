@@ -280,7 +280,15 @@ _COMPANY_INTENTS: tuple[tuple[tuple[str, ...], Callable[[Session], list[str]]], 
     (("業績", "成績", "実績", "今月", "経営"), _performance_answer),
 )
 
+def _timeline(session: Session, project: Project) -> list[str]:
+    from ai_company.services.timeline import timeline_lines
+
+    lines = timeline_lines(session, project.id, limit=10)
+    return ["これまでの経緯です（新しいものが下）。", *lines]
+
+
 _INTENTS: tuple[tuple[tuple[str, ...], Callable[[Session, Project], list[str]]], ...] = (
+    (("経緯", "これまで", "いきさつ", "何があった"), _timeline),
     (("納期", "期限", "締め切り", "締切", "間に合"), _deadline),
     (("検収", "受け取", "受領", "納品"), _acceptance),
     (("追加指示", "指示"), _directives),

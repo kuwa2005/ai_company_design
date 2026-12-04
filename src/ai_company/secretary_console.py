@@ -34,9 +34,11 @@ _SECONDARY: dict[str, str] = {
     "rules": "決まり",
     "priority": "優先度",
     "deadline": "納期",
+    "timeline": "経緯",
     "switch": "切り替え",
 }
 _RESUME_ALL_WORDS: tuple[str, ...] = ("全部", "全案件を進", "まとめて", "すべて進", "resume all")
+_TIMELINE_WORDS: tuple[str, ...] = ("経緯", "これまで", "いきさつ", "履歴を", "timeline")
 _DEADLINE_WORDS: tuple[str, ...] = ("納期", "期限", "締め切り", "締切", "deadline")
 _PRIORITY_WORDS: tuple[str, ...] = ("優先", "至急", "後回し", "priority")
 _RULES_WORDS: tuple[str, ...] = ("決まり", "ルール", "方針", "規程", "rules")
@@ -180,6 +182,7 @@ class SecretaryConsole:
             menu.add("resume", "続きを進める")
         if st.project_id:
             menu.add("status", "状況を見る")
+            menu.add("timeline", "この案件の経緯を見る")
         if st.project_status in ("ACTIVE", "DONE"):
             menu.add("directive", "この案件に指示を追加する（追加・変更・手直し）")
         if st.dynamic_org:
@@ -320,6 +323,7 @@ class SecretaryConsole:
                 (_STATUS_WORDS, "status"),
                 (_RULES_WORDS, "rules"),
                 (_PERFORMANCE_WORDS, "performance"),
+                (_TIMELINE_WORDS, "timeline"),
                 (_DEADLINE_WORDS, "deadline"),
                 (_PRIORITY_WORDS, "priority"),
                 (_ACCEPT_WORDS, "accept"),
@@ -368,6 +372,8 @@ class SecretaryConsole:
             self.say(f"秘書: {lines[0]}です。")
             for line in lines[1:]:
                 self.say(line)
+        elif action == "timeline":
+            self._timeline(st)
         elif action == "deadline":
             self._deadline(st)
         elif action == "priority":
@@ -570,6 +576,7 @@ class SecretaryConsole:
         if st.project_id is None or st.project_status != "ACTIVE":
             self.say("秘書: 進められる案件がありません。依頼を入力してください。")
             return
+        self._recap(st)
         self.say(f"秘書: 「{_short(st.project_name)}」の続きを進めます（Ctrl+C で中断できます）。")
         run_resume(st.project_id)
 
@@ -682,6 +689,36 @@ class SecretaryConsole:
                 self.say(f"秘書: 決まり #{gone.number} を外しました。")
         except ValueError as exc:
             self.say(f"秘書: {exc}")
+
+    def _recap(self, st: _State) -> None:
+        """しばらく動いていない案件に戻るとき、直近の経緯を短く添える."""
+        from ai_company.db import session_scope
+        from ai_company.db.models import Project
+        from ai_company.services.timeline import recap_needed, timeline_lines
+
+        if st.project_id is None:
+            return
+        with session_scope() as session:
+            project = session.get(Project, st.project_id)
+            if project is None or not recap_needed(session, project):
+                return
+            lines = timeline_lines(session, st.project_id, limit=5)
+        self.say("秘書: しばらく間が空いたので、直近の経緯です。")
+        for line in lines:
+            self.say(f"  {line}")
+
+    def _timeline(self, st: _State, *, limit: int = 20) -> None:
+        from ai_company.db import session_scope
+        from ai_company.services.timeline import timeline_lines
+
+        if st.project_id is None:
+            self.say("秘書: まだ案件がありません。")
+            return
+        with session_scope() as session:
+            lines = timeline_lines(session, st.project_id, limit=limit)
+        self.say(f"秘書: 「{_short(st.project_name)}」の経緯です。")
+        for line in lines:
+            self.say(f"  {line}")
 
     def _deadline(self, st: _State) -> None:
         from ai_company.db import session_scope

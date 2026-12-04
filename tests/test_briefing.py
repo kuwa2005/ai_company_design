@@ -71,7 +71,7 @@ def test_console_reports_once_then_only_on_news(
     answers = iter(["報告", "終了"])
     sc.run_console(runner="mock", input_fn=lambda _p: next(answers))
     third = capsys.readouterr().out
-    assert "その他（報告" in third and "ご報告です" in third
+    assert "報告" in third.split("その他（", 1)[1].split("）", 1)[0] and "ご報告です" in third
 
 
 def test_no_projects_no_report(tmp_env: Path, capsys: pytest.CaptureFixture[str]) -> None:

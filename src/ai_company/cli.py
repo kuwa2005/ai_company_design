@@ -1438,6 +1438,28 @@ def rules_cmd(
             console.print(f"  {line}", markup=False)
 
 
+def timeline_cmd(
+    project: str | None = typer.Option(None, "--project", help="案件 ID（省略時は最新の進行中）"),
+    limit: int = typer.Option(20, "--limit", help="表示する行数（古いものは省略）"),
+) -> None:
+    """案件の経緯（受付・会議・組織・回答・追加指示・差し戻し・点検・リリース・検収）."""
+    from ai_company.db.models import Project
+    from ai_company.secretary_console import latest_active_project
+    from ai_company.services.timeline import timeline_lines
+
+    with session_scope() as session:
+        pid = project or latest_active_project()
+        proj = session.get(Project, pid) if pid else session.scalar(select_latest_project())
+        if proj is None:
+            console.print("案件がありません", markup=False)
+            raise typer.Exit(code=0)
+        console.print(f"案件「{proj.name}」の経緯:", markup=False)
+        for line in timeline_lines(session, proj.id, limit=max(1, limit)):
+            console.print(f"  {line}", markup=False)
+
+
+for _name in ("経緯", "timeline"):
+    app.command(_name)(timeline_cmd)
 for _name in ("決まり", "rules"):
     app.command(_name)(rules_cmd)
 for _name in ("業績", "performance"):
