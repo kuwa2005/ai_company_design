@@ -26,6 +26,7 @@ _ORG_WORDS: tuple[str, ...] = ("組織", "org")
 _DIRECTIVE_PREFIXES: tuple[str, ...] = ("指示 ", "指示　", "指示:", "指示：", "追加指示")
 _DIRECTIVE_WORDS: tuple[str, ...] = ("指示", "instruct")
 _RESUME_ALL_WORDS: tuple[str, ...] = ("全部", "全案件を進", "まとめて", "すべて進", "resume all")
+_PRIORITY_WORDS: tuple[str, ...] = ("優先", "至急", "後回し", "priority")
 _ACCEPT_WORDS: tuple[str, ...] = ("検収", "受け取", "受領", "accept")
 _CLOSE_WORDS: tuple[str, ...] = ("閉じる", "中止", "棚卸", "整理", "close")
 _REPORT_WORDS: tuple[str, ...] = ("報告", "日報", "全案件", "まとめ", "report")
@@ -49,6 +50,7 @@ class _State:
     org_lines: list[str] = field(default_factory=list)
     has_history: bool = False
     stale: list[tuple[str, str, int]] = field(default_factory=list)  # (id, name, days)
+    priorities: dict[str, str] = field(default_factory=dict)  # 案件 ID → urgent/later（通常は無し）
     awaiting_acceptance: bool = False  # 選択中の案件がリリース候補で、まだ検収していない
 
 
@@ -111,7 +113,11 @@ class SecretaryConsole:
                     .order_by(Project.created_at.desc())
                 ).all()
             )
+            from ai_company.services.priorities import priorities, sort_projects
+
+            active = sort_projects(session, active, newest_first=True)
             st.active_projects = [(p.id, p.name) for p in active]
+            st.priorities = priorities(session, [p.id for p in active])
             project = session.get(Project, self.selected) if self.selected else None
             if project is None:
                 project = active[0] if active else session.scalar(
@@ -164,6 +170,7 @@ class SecretaryConsole:
         if len(st.active_projects) > 1:
             menu.add("switch", f"案件を切り替える（進行中 {len(st.active_projects)} 件）")
             menu.add("resume_all", f"進行中の全案件を順に進める（{len(st.active_projects)} 件）")
+            menu.add("priority", "案件の優先度を決める（至急・通常・後回し）")
         menu.add("quit", "終了")
         return menu
 
@@ -176,6 +183,9 @@ class SecretaryConsole:
         extra = []
         if st.awaiting_acceptance:
             extra.append("社長の検収待ち")
+        level = st.priorities.get(st.project_id, "")
+        if level in ("urgent", "later"):
+            extra.insert(0, "至急" if level == "urgent" else "後回し")
         if st.open_questions:
             extra.append(f"確認事項 {len(st.open_questions)} 件")
         if st.pending_approvals:
@@ -252,6 +262,7 @@ class SecretaryConsole:
                 (_ANSWER_WORDS, "answer"),
                 (_APPROVAL_WORDS, "approval"),
                 (_STATUS_WORDS, "status"),
+                (_PRIORITY_WORDS, "priority"),
                 (_ACCEPT_WORDS, "accept"),
                 (_CLOSE_WORDS, "stocktake"),
                 (_DIRECTIVE_WORDS, "directive"),
@@ -287,6 +298,8 @@ class SecretaryConsole:
             self._history()
         elif action == "stocktake":
             self._stocktake(st)
+        elif action == "priority":
+            self._priority(st)
         elif action == "resume_all":
             self._resume_all()
         elif action == "accept":
@@ -558,10 +571,45 @@ class SecretaryConsole:
                 self.say(f"  {line}")
         self.say("秘書: 新しい依頼の組織設計では、似た依頼の教訓を参考にします。")
 
+    def _priority(self, st: _State) -> None:
+        """進行中の案件の優先度を社長が決める（どれから進めるか）."""
+        from ai_company.db import session_scope
+        from ai_company.services.priorities import LEVEL_JA, parse_level, set_priority
+
+        if not st.active_projects:
+            self.say("秘書: 進行中の案件はありません。")
+            return
+        self.say("秘書: いまの優先度です（上から順に進めます）。")
+        for i, (pid, name) in enumerate(st.active_projects, start=1):
+            now = LEVEL_JA.get(st.priorities.get(pid, "normal"), "通常")
+            self.say(f"  {i}) {_short(name)} — {now}")
+        if len(st.active_projects) == 1:
+            index = 1
+        else:
+            raw = self.ask("秘書: どの案件の優先度を変えますか？（番号） ").strip()
+            if not raw.isdigit() or not 1 <= int(raw) <= len(st.active_projects):
+                self.say("秘書: 変えませんでした。")
+                return
+            index = int(raw)
+        pid, name = st.active_projects[index - 1]
+        self.say("  1) 至急  2) 通常  3) 後回し")
+        level = parse_level(self.ask("社長> "))
+        if level is None:
+            self.say("秘書: 変えませんでした。")
+            return
+        with session_scope() as session:
+            set_priority(session, pid, level)
+        self.say(f"秘書: 「{_short(name)}」を{LEVEL_JA[level]}にしました。")
+        if level == "urgent":
+            self.selected = pid
+
     def _switch(self, st: _State) -> None:
+        from ai_company.services.priorities import mark as priority_mark
+
         for i, (pid, name) in enumerate(st.active_projects, start=1):
             mark = "（いま）" if pid == st.project_id else ""
-            self.say(f"  {i}) {_short(name)} — {pid}{mark}")
+            level = priority_mark(st.priorities.get(pid, ""))
+            self.say(f"  {i}) {level}{_short(name)} — {pid}{mark}")
         raw = self.ask("秘書: どの案件にしますか？（番号） ")
         if raw.isdigit() and 1 <= int(raw) <= len(st.active_projects):
             self.selected = st.active_projects[int(raw) - 1][0]
@@ -637,14 +685,14 @@ def latest_active_project() -> str | None:
     from ai_company.db import session_scope
     from ai_company.db.models import Project
     from ai_company.enums import ProjectStatus
+    from ai_company.services.priorities import sort_projects
 
     with session_scope() as session:
-        return session.scalar(
-            select(Project.id)
-            .where(Project.status == ProjectStatus.ACTIVE)
-            .order_by(Project.created_at.desc())
-            .limit(1)
+        active = list(
+            session.scalars(select(Project).where(Project.status == ProjectStatus.ACTIVE)).all()
         )
+        ordered = sort_projects(session, active, newest_first=True)
+        return ordered[0].id if ordered else None
 
 
 # 全案件に効く止まり方（ほかの案件を進めても同じところで止まる）
@@ -665,23 +713,20 @@ _BATCH_RESULT_JA = {
 
 
 def run_all_active(say: Callable[[str], None] = print) -> list[tuple[str, str, str]]:
-    """進行中の全案件を古い順に進める。全体に効く止まり方（予算・認証）で打ち切る.
+    """進行中の全案件を優先度の高い順（同じなら古い順）に進める。全体に効く止まり方で打ち切る.
 
     戻り値は (案件 ID, 案件名, 結果のことば)。打ち切りで進めなかった案件は「未着手」。
     """
     from ai_company.db import session_scope
     from ai_company.db.models import Project
     from ai_company.enums import ProjectStatus
+    from ai_company.services.priorities import sort_projects
 
     with session_scope() as session:
-        projects = [
-            (p.id, p.name)
-            for p in session.scalars(
-                select(Project)
-                .where(Project.status == ProjectStatus.ACTIVE)
-                .order_by(Project.created_at.asc())
-            ).all()
-        ]
+        active = list(
+            session.scalars(select(Project).where(Project.status == ProjectStatus.ACTIVE)).all()
+        )
+        projects = [(p.id, p.name) for p in sort_projects(session, active)]
     out: list[tuple[str, str, str]] = []
     stopper = ""
     for pid, name in projects:

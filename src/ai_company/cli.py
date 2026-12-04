@@ -1380,6 +1380,29 @@ def accept_cmd(
     console.print(f"案件「{name}」を検収しました（完了報告書に記録しました）", markup=False)
 
 
+def priority_cmd(
+    level: str = typer.Argument(..., help="至急 / 通常 / 後回し（urgent / normal / later）"),
+    project: str | None = typer.Option(None, "--project", help="案件 ID（省略時は最新の進行中）"),
+) -> None:
+    """案件の優先度を決める。「続き」「全案件を進める」「報告」の順番に効く."""
+    from ai_company.secretary_console import latest_active_project
+    from ai_company.services.priorities import LEVEL_JA, set_priority
+
+    pid = project or latest_active_project()
+    if not pid:
+        console.print("進行中の案件がありません", markup=False)
+        raise typer.Exit(code=2)
+    with session_scope() as session:
+        try:
+            parsed = set_priority(session, pid, level)
+        except ValueError as exc:
+            console.print(str(exc), markup=False)
+            raise typer.Exit(code=2) from None
+    console.print(f"案件 {pid} を{LEVEL_JA[parsed]}にしました", markup=False)
+
+
+for _name in ("優先", "priority"):
+    app.command(_name)(priority_cmd)
 for _name in ("検収", "accept"):
     app.command(_name)(accept_cmd)
 for _name in ("指示", "instruct"):

@@ -136,9 +136,13 @@ def build_briefing(session: Session, *, since: datetime | None = None) -> Briefi
             f"「{names[p.id]}」は {days} 日動いていません。続けるなら「続き」、"
             "やめるなら「閉じる」とお知らせください"
         )
-    for p in projects:
-        if p.status != ProjectStatus.ACTIVE:
-            continue
+    from ai_company.services.priorities import mark, priorities, sort_projects
+
+    active_projects = sort_projects(
+        session, [p for p in projects if p.status == ProjectStatus.ACTIVE]
+    )
+    levels = priorities(session, [p.id for p in active_projects])
+    for p in active_projects:
         questions = numbered_meeting_questions(session, p.id)
         if questions:
             first = _short(questions[0][1], 40)
@@ -147,7 +151,8 @@ def build_briefing(session: Session, *, since: datetime | None = None) -> Briefi
         phase = str(project_delivery_phase(session, p) or "")
         org = org_brief_lines(session, p.id)
         org_text = f" — {org[0]}" if org else ""
-        b.active.append(f"{names[p.id]}: {_PHASE_JA.get(phase, phase or '-')}{org_text}")
+        flag = mark(levels.get(p.id, ""))
+        b.active.append(f"{flag}{names[p.id]}: {_PHASE_JA.get(phase, phase or '-')}{org_text}")
     return b
 
 
