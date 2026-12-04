@@ -39,7 +39,14 @@ _SECONDARY: dict[str, str] = {
     "timeline": "経緯",
     "catalog": "成果物の台帳",
     "switch": "切り替え",
+    "redo": "やり直し",
+    "archives": "アーカイブ",
 }
+_ARCHIVES_WORDS: tuple[str, ...] = (
+    "アーカイブ一覧", "アーカイブを見", "アーカイブを開", "復活", "保管庫", "削除", "archives"
+)
+_ARCHIVE_WORDS: tuple[str, ...] = ("アーカイブ", "片付け", "片づけ", "archive")
+_REDO_WORDS: tuple[str, ...] = ("やり直", "最初から", "作り直", "redo")
 _RESUME_ALL_WORDS: tuple[str, ...] = ("全部", "全案件を進", "まとめて", "すべて進", "resume all")
 _CATALOG_WORDS: tuple[str, ...] = ("台帳", "成果物一覧", "作ったもの", "catalog")
 _TIMELINE_WORDS: tuple[str, ...] = ("経緯", "これまで", "いきさつ", "履歴を", "timeline")
@@ -71,6 +78,8 @@ GUIDE_LINES: tuple[str, ...] = (
     "  見る       「状況」「経緯」「組織」「報告」「台帳」（これまでに作ったもの）",
     "  聞く       「何が止まってる？」「納期は？」「業績は？」など ？ で終わる文",
     "  会社       「決まり」（全案件に効く方針）・「業績」・「閉じる」（案件の中止）",
+    "  片付ける   「やり直し」（最初から受け直す）・「アーカイブ」（終わった案件を一覧から外す）",
+    "             「アーカイブを見る」（いつでも見られ、戻す・削除もここから）",
     "  終わる     「終了」",
 )
 _YES: tuple[str, ...] = ("", "y", "yes", "はい", "うん", "ok", "お願い", "おねがい")
@@ -92,6 +101,8 @@ class _State:
     priorities: dict[str, str] = field(default_factory=dict)  # 案件 ID → urgent/later（通常は無し）
     awaiting_acceptance: bool = False  # 選択中の案件がリリース候補で、まだ検収していない
     deadline: str = ""  # 選択中の案件の納期（「12/10（あと 3 日）」）
+    archived: bool = False  # 選択中の案件がアーカイブにある
+    archive_count: int = 0  # アーカイブにある案件の数
 
 
 @dataclass
@@ -133,6 +144,10 @@ class SecretaryConsole:
     def confirm(self, question: str) -> bool:
         return self.ask(f"{question} [Y/n] ").lower() in _YES
 
+    def confirm_strict(self, question: str) -> bool:
+        """取り返しにくい操作の確認（空 Enter は「いいえ」）."""
+        return self.ask(f"{question} [y/N] ").strip().lower() in _YES[1:]
+
     # --- state ---------------------------------------------------------
 
     def _state(self) -> _State:
@@ -159,12 +174,17 @@ class SecretaryConsole:
             active = sort_projects(session, active, newest_first=True)
             st.active_projects = [(p.id, p.name) for p in active]
             st.priorities = priorities(session, [p.id for p in active])
+            from ai_company.services.archive import _states, latest_project
+
+            archived_ids, deleted_ids = _states(session)
+            st.archive_count = len(archived_ids)
             project = session.get(Project, self.selected) if self.selected else None
+            if project is not None and project.id in deleted_ids:
+                project = None
             if project is None:
-                project = active[0] if active else session.scalar(
-                    select(Project).order_by(Project.created_at.desc()).limit(1)
-                )
+                project = active[0] if active else latest_project(session)
             if project is not None:
+                st.archived = project.id in archived_ids
                 st.project_id = project.id
                 st.project_name = project.name
                 st.project_status = str(project.status)
@@ -222,6 +242,12 @@ class SecretaryConsole:
             menu.add("switch", f"案件を切り替える（進行中 {len(st.active_projects)} 件）")
             menu.add("resume_all", f"進行中の全案件を順に進める（{len(st.active_projects)} 件）")
             menu.add("priority", "案件の優先度を決める（至急・通常・後回し）")
+        if st.project_status in ("DONE", "CANCELLED") and not st.archived:
+            menu.add("archive", "この案件をアーカイブする（ふだんの一覧から外す・いつでも戻せる）")
+        if st.project_id and not st.archived:
+            menu.add("redo", "この案件をやり直す（閉じてアーカイブし、最初から受け直す）")
+        if st.archive_count:
+            menu.add("archives", f"アーカイブを見る（戻す・削除する。{st.archive_count} 件）")
         if active:
             menu.add("deadline", "この案件の納期を決める")
             menu.add("budget", "この案件の予算（Worker 起動回数の上限）を決める")
@@ -345,6 +371,9 @@ class SecretaryConsole:
         if len(text) <= 12:
             # 短い言葉はメニューの言い換えとして読む（長い文章は依頼）
             for words, action in (
+                (_ARCHIVES_WORDS, "archives"),
+                (_ARCHIVE_WORDS, "archive"),
+                (_REDO_WORDS, "redo"),
                 (_RESUME_ALL_WORDS, "resume_all"),
                 (_RESUME_WORDS, "resume"),
                 (_ANSWER_WORDS, "answer"),
@@ -432,6 +461,12 @@ class SecretaryConsole:
             self._brief(always=True)
         elif action == "switch":
             self._switch(st)
+        elif action == "archive":
+            self._archive(st)
+        elif action == "archives":
+            self._archives()
+        elif action == "redo":
+            self._redo(st)
 
     # --- actions -------------------------------------------------------
 
@@ -509,7 +544,7 @@ class SecretaryConsole:
 
     def _resume_all(self) -> None:
         self.say("秘書: 進行中の案件を古い順に進めます（Ctrl+C で中断できます）。")
-        results = run_all_active(self.say)
+        results = run_all_active(self.say, runner=self.runner)
         if not results:
             self.say("秘書: 進行中の案件はありません。")
         for line in batch_summary_lines(results):
@@ -590,7 +625,7 @@ class SecretaryConsole:
         )
         if self.confirm("秘書: いま進めますか？"):
             self.say(f"秘書: 「{_short(st.project_name)}」を進めます（Ctrl+C で中断できます）。")
-            run_resume(st.project_id)
+            run_resume(st.project_id, runner=self.runner)
 
     def _stocktake(self, st: _State) -> None:
         """長く動いていない案件（無ければ選択中の案件）を、続けるか閉じるか聞く."""
@@ -647,7 +682,7 @@ class SecretaryConsole:
             return
         self._recap(st)
         self.say(f"秘書: 「{_short(st.project_name)}」の続きを進めます（Ctrl+C で中断できます）。")
-        run_resume(st.project_id)
+        run_resume(st.project_id, runner=self.runner)
 
     def _answer(self, st: _State) -> None:
         if st.project_id is None or not st.open_questions:
@@ -682,7 +717,7 @@ class SecretaryConsole:
         if rest.project_id == st.project_id and not rest.open_questions:
             self.say("秘書: 確認事項はすべて回答済みです。")
             if rest.project_status == "ACTIVE" and self.confirm("秘書: 続きを進めますか？"):
-                run_resume(st.project_id)
+                run_resume(st.project_id, runner=self.runner)
 
     def _approval(self) -> None:
         from ai_company.cli import approval_list
@@ -919,6 +954,123 @@ class SecretaryConsole:
         if level == "urgent":
             self.selected = pid
 
+    def _archive(self, st: _State) -> None:
+        """終わった案件をアーカイブする（ほかにも終わった案件があれば、まとめても聞く）."""
+        from ai_company.db import session_scope
+        from ai_company.services.archive import (
+            archive_finished,
+            archive_project,
+            finished_projects,
+        )
+
+        if st.project_id and st.project_status in ("DONE", "CANCELLED") and not st.archived:
+            if self.confirm(f"秘書: 「{_short(st.project_name)}」をアーカイブしますか？"):
+                with session_scope() as session:
+                    archive_project(session, st.project_id)
+                self.selected = None
+                self.say(
+                    f"秘書: 「{_short(st.project_name)}」をアーカイブしました。"
+                    "「アーカイブを見る」でいつでも見られ、戻せます。"
+                )
+        elif st.project_status in ("ACTIVE", "PAUSED"):
+            self.say("秘書: 進行中の案件はアーカイブできません（先に「閉じる」か「やり直し」）。")
+        with session_scope() as session:
+            rest = [(p.id, p.name) for p in finished_projects(session)]
+        if not rest:
+            return
+        self.say(f"秘書: ほかにも終わった案件が {len(rest)} 件あります。")
+        for _pid, name in rest[:5]:
+            self.say(f"  ・{_short(name)}")
+        if self.confirm("秘書: まとめてアーカイブしますか？"):
+            with session_scope() as session:
+                done = {p.id for p in archive_finished(session)}
+            if self.selected in done:
+                self.selected = None
+            self.say(f"秘書: {len(done)} 件をアーカイブしました。")
+
+    def _archives(self) -> None:
+        """アーカイブの一覧。選んだ案件を戻すか削除する."""
+        from ai_company.db import session_scope
+        from ai_company.paths import data_dir
+        from ai_company.services.archive import (
+            archive_lines,
+            archived_projects,
+            delete_project,
+            unarchive_project,
+        )
+
+        with session_scope() as session:
+            rows = [(p.id, p.name) for p in archived_projects(session)]
+            lines = archive_lines(session)
+        if not rows:
+            self.say("秘書: アーカイブした案件はありません。")
+            return
+        self.say("秘書: アーカイブした案件です。")
+        for line in lines:
+            self.say(f"  {line}")
+        raw = self.ask("秘書: 戻すか削除する案件の番号は？（空のまま Enter で戻る） ").strip()
+        if not raw:
+            return
+        if not raw.isdigit() or not 1 <= int(raw) <= len(rows):
+            self.say("秘書: その番号はありません。")
+            return
+        pid, name = rows[int(raw) - 1]
+        self.say("  1) 戻す（ふだんの一覧に出す）  2) 削除する  3) 何もしない")
+        choice = self.ask("社長> ").strip()
+        if choice in ("1", "戻す", "復活"):
+            with session_scope() as session:
+                unarchive_project(session, pid)
+            self.selected = pid
+            self.say(f"秘書: 「{_short(name)}」を戻しました。")
+        elif choice in ("2", "削除", "削除する"):
+            self.say(
+                f"秘書: 「{_short(name)}」を削除すると、案件フォルダを {data_dir() / 'trash'} "
+                "へ移し、どの一覧にも出さなくなります（会社の記録は残ります。"
+                "フォルダはごみ箱から手で戻せます）。"
+            )
+            if not self.confirm_strict("秘書: 本当に削除しますか？"):
+                self.say("秘書: 削除しませんでした。")
+                return
+            with session_scope() as session:
+                moved = delete_project(session, pid)
+            if self.selected == pid:
+                self.selected = None
+            where = f"（フォルダは {moved}）" if moved else ""
+            self.say(f"秘書: 「{_short(name)}」を削除しました{where}。")
+        else:
+            self.say("秘書: そのままにします。")
+
+    def _redo(self, st: _State) -> None:
+        """案件を閉じてアーカイブし、同じ（直した）依頼文で最初から受け直す."""
+        from ai_company.db import session_scope
+        from ai_company.services.archive import prepare_redo, record_redo, redo_goal
+
+        if st.project_id is None or st.archived:
+            self.say("秘書: やり直す案件がありません。")
+            return
+        old_id = st.project_id
+        with session_scope() as session:
+            goal = redo_goal(session, old_id)
+        self.say(f"秘書: 「{_short(st.project_name)}」をやり直します。元の依頼文: {goal}")
+        new_goal = self.ask(
+            "秘書: 依頼文を直すなら新しい文を入力してください（空のまま Enter で同じ依頼文） "
+        ).strip()
+        goal = new_goal or goal
+        if not self.confirm(
+            "秘書: いまの案件を閉じてアーカイブし（記録は残ります）、最初から始めてよろしいですか？"
+        ):
+            self.say("秘書: 取りやめました。")
+            return
+        with session_scope() as session:
+            prepare_redo(session, old_id)
+        self.say("秘書: 組織を設計し直して、最後まで進めます（Ctrl+C で中断できます）。")
+        new_id = run_request(goal, runner=self.runner)
+        if new_id and new_id != old_id:
+            with session_scope() as session:
+                record_redo(session, old_id, new_id)
+            self.selected = new_id
+            self.say("秘書: やり直しの案件を始めました。元の案件はアーカイブにあります。")
+
     def _switch(self, st: _State) -> None:
         from ai_company.services.priorities import mark as priority_mark
 
@@ -1028,7 +1180,9 @@ _BATCH_RESULT_JA = {
 }
 
 
-def run_all_active(say: Callable[[str], None] = print) -> list[tuple[str, str, str]]:
+def run_all_active(
+    say: Callable[[str], None] = print, *, runner: str = "cursor"
+) -> list[tuple[str, str, str]]:
     """進行中の全案件を優先度の高い順（同じなら古い順）に進める。全体に効く止まり方で打ち切る.
 
     戻り値は (案件 ID, 案件名, 結果のことば)。打ち切りで進めなかった案件は「未着手」。
@@ -1050,7 +1204,7 @@ def run_all_active(say: Callable[[str], None] = print) -> list[tuple[str, str, s
             out.append((pid, name, "今回は進めませんでした（" + _BATCH_RESULT_JA[stopper] + "）"))
             continue
         say(f"秘書: 「{_short(name)}」を進めます。")
-        reason = run_resume(pid)
+        reason = run_resume(pid, runner=runner)
         with session_scope() as session:
             project = session.get(Project, pid)
             status = str(project.status) if project else ""
@@ -1072,14 +1226,14 @@ def batch_summary_lines(results: list[tuple[str, str, str]]) -> list[str]:
     return lines
 
 
-def run_resume(project_id: str) -> str:
-    """Continue a project with the runner it last used, always with a run log."""
-    from ai_company.cli import scheduler_continue
-    from ai_company.db import session_scope
-    from ai_company.services.next_actions import infer_runner
+def run_resume(project_id: str, *, runner: str = "cursor") -> str:
+    """Continue a project (Cursor unless told otherwise), always with a run log.
 
-    with session_scope() as session:
-        runner = infer_runner(session, project_id)
+    The runner is NOT inferred from the project's past executions: a project once
+    tried with the mock must still run on Cursor when the president says 続き.
+    """
+    from ai_company.cli import scheduler_continue
+
     return scheduler_continue(
         fail=False,
         runner=runner,

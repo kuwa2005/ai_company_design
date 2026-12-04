@@ -67,7 +67,10 @@ def awaiting_acceptance(session: Session) -> list[Project]:
         .where(Project.status == ProjectStatus.DONE)
         .order_by(Project.created_at.asc())
     ).all()
-    return [p for p in done if accepted_at(session, p.id) is None]
+    from ai_company.services.archive import hidden_project_ids
+
+    hidden = hidden_project_ids(session)
+    return [p for p in done if p.id not in hidden and accepted_at(session, p.id) is None]
 
 
 def accept_project(

@@ -29,17 +29,12 @@ def _two_projects(session: Session) -> list[str]:
     return pids
 
 
-def _mock_runner(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr("ai_company.services.next_actions.infer_runner", lambda *_a: "mock")
-
-
 def test_run_all_active_runs_each_oldest_first(
     db_session: Session, tmp_env: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    _mock_runner(monkeypatch)
     pids = _two_projects(db_session)
     said: list[str] = []
-    results = sc.run_all_active(said.append)
+    results = sc.run_all_active(said.append, runner="mock")
     assert [r[0] for r in results] == pids
     assert said[0].startswith("秘書: 「社内向けの勤怠集計")
     db_session.expire_all()
@@ -57,7 +52,7 @@ def test_budget_wait_stops_the_batch(
     pids = _two_projects(db_session)
     calls: list[str] = []
 
-    def fake_resume(pid: str) -> str:
+    def fake_resume(pid: str, **_kw: object) -> str:
         calls.append(pid)
         return "budget_wait"
 
@@ -77,7 +72,7 @@ def test_resume_all_command_and_console(
     out = CliRunner().invoke(app, ["続き", "--all"])
     assert "進行中の案件はありません" in out.output
     pids = _two_projects(db_session)
-    monkeypatch.setattr(sc, "run_resume", lambda pid: "awaiting_decision")
+    monkeypatch.setattr(sc, "run_resume", lambda pid, **_kw: "awaiting_decision")
     out = CliRunner().invoke(app, ["resume", "--all"])
     assert out.exit_code == 0, out.output
     assert "進行中の 2 件を進めました" in out.output
@@ -89,3 +84,32 @@ def test_resume_all_command_and_console(
     assert "進行中の全案件を順に進める（2 件）" in text
     assert "進行中の 2 件を進めました" in text
     assert len(pids) == 2
+
+
+def test_resume_defaults_to_cursor_even_after_a_mock_run(
+    db_session: Session, tmp_env: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A project once run with the mock must still continue on Cursor (0.3.30)."""
+    from ai_company.services.autonomous import run_autonomous
+
+    pid = start_goal(db_session, GOALS[0]).project.id
+    answer_meeting_questions(db_session, pid)
+    run_autonomous(db_session, project_id=pid, max_cycles=3, runner="mock")
+    db_session.commit()
+    seen: list[str] = []
+
+    def fake_continue(**kw: object) -> str:
+        seen.append(str(kw["runner"]))
+        return "max_cycles"
+
+    import ai_company.cli as cli_mod
+
+    monkeypatch.setattr(cli_mod, "scheduler_continue", fake_continue)
+    sc.run_resume(pid)
+    sc.run_all_active(lambda _l: None)
+    CliRunner().invoke(app, ["続き", "--project", pid])
+    answers = iter(["続き", "終了"])
+    sc.run_console(input_fn=lambda _p: next(answers))  # console default runner
+    assert seen and set(seen) == {"cursor"}, seen
+    CliRunner().invoke(app, ["続き", "--project", pid, "--runner", "mock"])
+    assert seen[-1] == "mock"

@@ -48,7 +48,9 @@ def _project(session: Session, project_id: str | None) -> Project | None:
         newest_first=True,
     )
     active = ordered[0] if ordered else None
-    return active or session.scalars(select(Project).order_by(Project.created_at.desc())).first()
+    from ai_company.services.archive import latest_project
+
+    return active or latest_project(session)
 
 
 def _tasks(session: Session, pid: str) -> list[Task]:

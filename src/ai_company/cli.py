@@ -650,7 +650,6 @@ def decide_cmd(
     project: str | None = typer.Option(None, "--project", help="Project id（省略時は最新）"),
 ) -> None:
     """Answer / resolve an executive-meeting open question (社長の回答)."""
-    from sqlalchemy import select
 
     from ai_company.db.models import Project
     from ai_company.services.secretary import resolve_meeting_question
@@ -659,7 +658,7 @@ def decide_cmd(
         proj = (
             session.get(Project, project)
             if project
-            else session.scalar(select(Project).order_by(Project.created_at.desc()).limit(1))
+            else _latest_visible(session)
         )
         if proj is None:
             console.print("[red]案件が見つかりません[/red]")
@@ -1223,8 +1222,13 @@ def resume_cmd(
     all_projects: bool = typer.Option(
         False, "--all", help="進行中の全案件を古い順に進める（共通の止まり方で全体を止める）"
     ),
+    runner: str = typer.Option(
+        "cursor", "--runner", help="cursor（既定）| mock（動作確認用の模擬）"
+    ),
 ) -> None:
-    """進行中の案件の続きを進める（直近のランナーで。ログも残す）."""
+    """進行中の案件の続きを進める（既定は実 Cursor。ログも残す）."""
+    if runner not in {"mock", "cursor"}:
+        raise typer.BadParameter("runner must be 'mock' or 'cursor'")
     from ai_company.secretary_console import (
         batch_summary_lines,
         latest_active_project,
@@ -1233,7 +1237,9 @@ def resume_cmd(
     )
 
     if all_projects:
-        results = run_all_active(lambda line: console.print(line, markup=False))
+        results = run_all_active(
+            lambda line: console.print(line, markup=False), runner=runner
+        )
         if not results:
             console.print("進行中の案件はありません", markup=False)
         for line in batch_summary_lines(results):
@@ -1244,7 +1250,7 @@ def resume_cmd(
     if pid is None:
         console.print("進行中の案件はありません。依頼は: ai-company \"依頼文\"", markup=False)
         raise typer.Exit(code=0)
-    run_resume(pid)
+    run_resume(pid, runner=runner)
 
 
 def answer_cmd(
@@ -1263,10 +1269,17 @@ def answer_cmd(
         proj = (
             session.get(Project, project)
             if project
-            else session.scalar(select_latest_project())
+            else _latest_visible(session)
         )
         if proj is not None and not numbered_meeting_questions(session, proj.id):
             console.print("確認事項はすべて回答済みです。続きは: ai-company 続き", markup=False)
+
+
+def _latest_visible(session: Any) -> Any:
+    """アーカイブ・削除していない最新の案件."""
+    from ai_company.services.archive import latest_project
+
+    return latest_project(session)
 
 
 def select_latest_project() -> Any:
@@ -1285,9 +1298,7 @@ def export_cmd(
     from ai_company.services.project_dirs import export_project
 
     with session_scope() as session:
-        proj = session.get(Project, project) if project else session.scalar(
-            select_latest_project()
-        )
+        proj = session.get(Project, project) if project else _latest_visible(session)
         if proj is None:
             console.print("案件が見つかりません", markup=False)
             raise typer.Exit(code=2)
@@ -1366,7 +1377,7 @@ def directive_cmd(
 
     with session_scope() as session:
         proj = (
-            session.get(Project, project) if project else session.scalar(select_latest_project())
+            session.get(Project, project) if project else _latest_visible(session)
         )
         if proj is None:
             console.print("案件がありません。依頼は: ai-company \"依頼文\"", markup=False)
@@ -1478,7 +1489,7 @@ def timeline_cmd(
 
     with session_scope() as session:
         pid = project or latest_active_project()
-        proj = session.get(Project, pid) if pid else session.scalar(select_latest_project())
+        proj = session.get(Project, pid) if pid else _latest_visible(session)
         if proj is None:
             console.print("案件がありません", markup=False)
             raise typer.Exit(code=0)
@@ -1490,12 +1501,15 @@ def timeline_cmd(
 def catalog_cmd(
     keyword: str = typer.Argument("", help="キーワード（案件名・依頼文。省略で新しい順）"),
     limit: int = typer.Option(10, "--limit", help="表示する件数"),
+    archived: bool = typer.Option(False, "--archived", help="アーカイブした案件も含める"),
 ) -> None:
     """成果物の台帳（これまでに作ったもの・場所・行き先・評価）。何も起動しません."""
     from ai_company.services.catalog import catalog_lines
 
     with session_scope() as session:
-        for line in catalog_lines(session, keyword, limit=max(1, limit)):
+        for line in catalog_lines(
+            session, keyword, limit=max(1, limit), include_archived=archived
+        ):
             console.print(line, markup=False)
 
 
@@ -1581,6 +1595,144 @@ def midpoint_cmd(
     console.print(f"案件 {pid} の中間報告を{state}にしました", markup=False)
 
 
+def archive_cmd(
+    project: str | None = typer.Option(None, "--project", help="案件 ID（省略時は最新の案件）"),
+    finished: bool = typer.Option(
+        False, "--finished", help="終わった案件（リリース候補・中止）をまとめてアーカイブ"
+    ),
+) -> None:
+    """終わった案件をアーカイブして、ふだんの一覧から外す（記録・フォルダは残り、戻せる）."""
+    from ai_company.db.models import Project
+    from ai_company.services.archive import archive_finished, archive_project
+
+    with session_scope() as session:
+        if finished:
+            done = archive_finished(session)
+            if not done:
+                console.print("アーカイブできる終わった案件はありません", markup=False)
+                return
+            for p in done:
+                console.print(f"アーカイブしました: {p.name}（{p.id}）", markup=False)
+        else:
+            proj = session.get(Project, project) if project else _latest_visible(session)
+            if proj is None:
+                console.print("案件が見つかりません", markup=False)
+                raise typer.Exit(code=2)
+            try:
+                archive_project(session, proj.id)
+            except ValueError as exc:
+                console.print(str(exc), markup=False)
+                raise typer.Exit(code=2) from None
+            console.print(f"案件「{proj.name}」をアーカイブしました", markup=False)
+    console.print("見る: ai-company アーカイブ一覧 ／ 戻す: ai-company 復活 <案件ID>", markup=False)
+
+
+def archives_cmd() -> None:
+    """アーカイブした案件の一覧（いつでも見られる。戻すときは「復活」）."""
+    from ai_company.services.archive import archive_lines
+
+    with session_scope() as session:
+        for line in archive_lines(session):
+            console.print(line, markup=False)
+
+
+def unarchive_cmd(project: str = typer.Argument(..., help="戻す案件 ID")) -> None:
+    """アーカイブした案件を、ふだんの一覧に戻す."""
+    from ai_company.services.archive import unarchive_project
+
+    with session_scope() as session:
+        try:
+            proj = unarchive_project(session, project)
+        except ValueError as exc:
+            console.print(str(exc), markup=False)
+            raise typer.Exit(code=2) from None
+        console.print(f"案件「{proj.name}」をアーカイブから戻しました", markup=False)
+
+
+def delete_cmd(
+    project: str = typer.Argument(..., help="削除する案件 ID（アーカイブ済みのもの）"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="確認せずに削除する"),
+) -> None:
+    """アーカイブした案件を削除する。案件フォルダはごみ箱（データ/trash）へ移し、記録は残す."""
+    from ai_company.db.models import Project
+    from ai_company.services.archive import delete_project, is_archived
+
+    with session_scope() as session:
+        proj = session.get(Project, project)
+        if proj is None or not is_archived(session, project):
+            console.print(
+                "削除できるのはアーカイブした案件だけです"
+                "（先に: ai-company アーカイブ --project ID）",
+                markup=False,
+            )
+            raise typer.Exit(code=2)
+        name = proj.name
+    console.print(
+        f"案件「{name}」を削除します。案件フォルダは {data_dir() / 'trash'} へ移し、"
+        "どの一覧にも出さなくなります（会社の記録は残ります。フォルダはごみ箱から手で戻せます）。",
+        markup=False,
+    )
+    if not yes and not typer.confirm("削除してよろしいですか？"):
+        console.print("取りやめました", markup=False)
+        return
+    with session_scope() as session:
+        moved = delete_project(session, project)
+    where = f"（フォルダの移動先: {moved}）" if moved else ""
+    console.print(f"案件「{name}」を削除しました{where}", markup=False)
+
+
+def redo_cmd(
+    project: str | None = typer.Option(None, "--project", help="案件 ID（省略時は最新の案件）"),
+    goal: str | None = typer.Option(None, "--goal", help="直した依頼文（省略時は元の依頼文）"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="確認せずにやり直す"),
+    runner: str = typer.Option("cursor", "--runner", help="cursor（既定）/ mock"),
+) -> None:
+    """案件をやり直す: いまの案件を閉じてアーカイブし、同じ（直した）依頼で最初から受け直す."""
+    from ai_company.db.models import Project
+    from ai_company.secretary_console import run_request
+    from ai_company.services.archive import prepare_redo, record_redo, redo_goal
+
+    if runner not in ("cursor", "mock"):
+        console.print("--runner は cursor か mock です", markup=False)
+        raise typer.Exit(code=2)
+    with session_scope() as session:
+        proj = session.get(Project, project) if project else _latest_visible(session)
+        if proj is None:
+            console.print("やり直す案件がありません", markup=False)
+            raise typer.Exit(code=2)
+        old_id, name = proj.id, proj.name
+        text = (goal or "").strip() or redo_goal(session, old_id)
+    console.print(
+        f"案件「{name}」を閉じてアーカイブし、次の依頼で最初からやり直します: {text}",
+        markup=False,
+    )
+    if not yes and not typer.confirm("やり直してよろしいですか？"):
+        console.print("取りやめました", markup=False)
+        return
+    with session_scope() as session:
+        try:
+            prepare_redo(session, old_id)
+        except ValueError as exc:
+            console.print(str(exc), markup=False)
+            raise typer.Exit(code=2) from None
+    new_id = run_request(text, runner=runner)
+    if new_id and new_id != old_id:
+        with session_scope() as session:
+            record_redo(session, old_id, new_id)
+        console.print(f"やり直しの案件 {new_id} を始めました（元の案件はアーカイブにあります）",
+                      markup=False)
+
+
+for _name in ("アーカイブ", "archive"):
+    app.command(_name)(archive_cmd)
+for _name in ("アーカイブ一覧", "archives"):
+    app.command(_name)(archives_cmd)
+for _name in ("復活", "unarchive"):
+    app.command(_name)(unarchive_cmd)
+for _name in ("削除", "delete"):
+    app.command(_name)(delete_cmd)
+for _name in ("やり直し", "redo"):
+    app.command(_name)(redo_cmd)
 for _name in ("中間報告", "midpoint"):
     app.command(_name)(midpoint_cmd)
 for _name in ("予算", "cap"):

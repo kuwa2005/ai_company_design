@@ -53,7 +53,9 @@ def test_priority_orders_resume_batch_and_briefing(
     assert sc.latest_active_project() == a
 
     order: list[str] = []
-    monkeypatch.setattr(sc, "run_resume", lambda pid: order.append(pid) or "awaiting_decision")
+    monkeypatch.setattr(
+        sc, "run_resume", lambda pid, **_kw: order.append(pid) or "awaiting_decision"
+    )
     sc.run_all_active(lambda _l: None)
     assert order == [a, b, c]
 

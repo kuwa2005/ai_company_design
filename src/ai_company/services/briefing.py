@@ -83,7 +83,11 @@ def build_briefing(session: Session, *, since: datetime | None = None) -> Briefi
     from ai_company.services.org_design import org_brief_lines
 
     b = Briefing(since=since)
-    projects = list(session.scalars(select(Project).order_by(Project.created_at.asc())).all())
+    from ai_company.services.archive import visible
+
+    projects = visible(
+        session, list(session.scalars(select(Project).order_by(Project.created_at.asc())).all())
+    )
     names = {p.id: _short(p.name) for p in projects}
 
     # --- 前回から -----------------------------------------------------------

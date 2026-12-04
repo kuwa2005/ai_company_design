@@ -99,6 +99,16 @@ def _event_entry(event: AuditEvent) -> Entry | None:
         return Entry(at, "進行中に戻しました", et)
     if et == "project_closed":
         return Entry(at, "案件を閉じました（中止）", et)
+    if et == "project_archived":
+        return Entry(at, "アーカイブしました（ふだんの一覧から外す）", et)
+    if et == "project_unarchived":
+        return Entry(at, "アーカイブから戻しました", et)
+    if et == "project_deleted":
+        return Entry(at, "削除しました（フォルダはごみ箱へ）", et)
+    if et == "project_redone":
+        return Entry(at, f"やり直しました（新しい案件 {meta.get('new_project_id') or '-'}）", et)
+    if et == "project_redo_of":
+        return Entry(at, f"案件 {meta.get('old_project_id') or '-'} のやり直しとして始めました", et)
     if et == "scheduler_continue_finished":
         reason = str(meta.get("stopped_reason") or "")
         started = int(meta.get("started_total") or 0)

@@ -97,14 +97,27 @@ def entry_for(session: Session, project: Project) -> CatalogEntry:
 
 
 def search_catalog(
-    session: Session, keyword: str = "", *, limit: int = 10, include_cancelled: bool = True
+    session: Session,
+    keyword: str = "",
+    *,
+    limit: int = 10,
+    include_cancelled: bool = True,
+    include_archived: bool = False,
 ) -> list[CatalogEntry]:
-    """台帳（新しい順）。キーワードがあれば案件名・依頼文で絞り、無ければ似ている順."""
+    """台帳（新しい順）。キーワードがあれば案件名・依頼文で絞り、無ければ似ている順.
+
+    アーカイブした案件は ``include_archived`` のときだけ（削除した案件は出さない）。
+    """
+    from ai_company.services.archive import _states
     from ai_company.services.org_learning import similarity
 
-    projects = list(
-        session.scalars(select(Project).order_by(Project.created_at.desc())).all()
-    )
+    archived, deleted = _states(session)
+    hidden = deleted if include_archived else archived | deleted
+    projects = [
+        p
+        for p in session.scalars(select(Project).order_by(Project.created_at.desc())).all()
+        if p.id not in hidden
+    ]
     if not include_cancelled:
         projects = [p for p in projects if p.status != ProjectStatus.CANCELLED]
     key = " ".join(keyword.split())
@@ -124,8 +137,10 @@ def search_catalog(
     return [entry_for(session, p) for p in projects[: max(1, limit)]]
 
 
-def catalog_lines(session: Session, keyword: str = "", *, limit: int = 10) -> list[str]:
-    entries = search_catalog(session, keyword, limit=limit)
+def catalog_lines(
+    session: Session, keyword: str = "", *, limit: int = 10, include_archived: bool = False
+) -> list[str]:
+    entries = search_catalog(session, keyword, limit=limit, include_archived=include_archived)
     if not entries:
         if keyword:
             return [f"「{keyword}」に当たる成果物は見つかりませんでした"]

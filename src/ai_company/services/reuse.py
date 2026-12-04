@@ -77,11 +77,15 @@ def suggest_base(session: Session, goal: str) -> BaseCandidate | None:
     対象: リリース候補になった案件（DONE）。社長の評価が 2 以下のものは勧めない。
     """
     from ai_company.services.acceptance import accepted_at, accepted_rating
+    from ai_company.services.archive import deleted_project_ids
     from ai_company.services.org_learning import similarity
     from ai_company.services.project_dirs import work_dir
 
     best: BaseCandidate | None = None
+    gone = deleted_project_ids(session)
     for p in session.scalars(select(Project).where(Project.status == ProjectStatus.DONE)).all():
+        if p.id in gone:
+            continue
         score = similarity(goal, f"{p.name} {p.goal or ''}")
         if score < SIMILAR_ENOUGH or (best is not None and score <= best.score):
             continue

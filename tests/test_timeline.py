@@ -77,7 +77,7 @@ def test_command_answer_and_console(
     import ai_company.secretary_console as mod
 
     original = mod.run_resume
-    mod.run_resume = lambda p: ran.append(p) or ""  # type: ignore[assignment]
+    mod.run_resume = lambda p, **_kw: ran.append(p) or ""  # type: ignore[assignment]
     try:
         answers = iter(["続き", "終了"])
         sc.run_console(runner="mock", input_fn=lambda _p: next(answers))

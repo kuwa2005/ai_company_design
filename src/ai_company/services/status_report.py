@@ -34,7 +34,9 @@ def human_summary(session: Session, *, project_id: str | None = None) -> str:
     if project_id:
         project = session.get(Project, project_id)
     else:
-        project = session.scalar(select(Project).order_by(Project.created_at.desc()).limit(1))
+        from ai_company.services.archive import latest_project
+
+        project = latest_project(session)
 
     counts = _task_counts(session, project.id if project else None)
     snap = get_budget_snapshot(session)

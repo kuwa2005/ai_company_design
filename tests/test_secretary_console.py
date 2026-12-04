@@ -82,7 +82,7 @@ def test_answering_the_last_question_offers_to_continue(
     monkeypatch.setattr(
         sc, "run_answer", lambda n, a, project_id: calls.append(("answer", (n, a, project_id)))
     )
-    monkeypatch.setattr(sc, "run_resume", lambda pid: calls.append(("resume", pid)))
+    monkeypatch.setattr(sc, "run_resume", lambda pid, **_kw: calls.append(("resume", pid)))
 
     sc.SecretaryConsole(input_fn=_inputs("1", "総務部", "はい"), runner="mock").run()
     out = capsys.readouterr().out
@@ -98,7 +98,7 @@ def test_words_map_to_menu_actions(
         sc.SecretaryConsole, "_state", lambda self: _fake_state(open_questions=[])
     )
     resumed: list[str] = []
-    monkeypatch.setattr(sc, "run_resume", lambda pid: resumed.append(pid))
+    monkeypatch.setattr(sc, "run_resume", lambda pid, **_kw: resumed.append(pid))
     requested: list[str] = []
     monkeypatch.setattr(sc, "run_request", lambda goal, runner: requested.append(goal))
 
