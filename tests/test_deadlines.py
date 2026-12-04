@@ -15,7 +15,7 @@ from ai_company.services import briefing as br
 from ai_company.services import deadlines as dl
 from ai_company.services.completion_report import report_path
 from ai_company.services.secretary import start_goal
-from tests.conftest import run_until_released
+from tests.conftest import run_until_released, stagger_created
 
 BASE = date(2026, 12, 5)
 
@@ -55,6 +55,7 @@ def test_set_clear_and_order(db_session: Session, tmp_env: Path) -> None:
     a = start_goal(db_session, "社内向けの勤怠集計CLIツールを作る").project.id
     b = start_goal(db_session, "社内向けの備品管理CLIツールを作る").project.id
     db_session.commit()
+    stagger_created(db_session, [a, b])
     assert sc.latest_active_project() == b
     dl.set_deadline(db_session, a, "3日後")
     db_session.commit()

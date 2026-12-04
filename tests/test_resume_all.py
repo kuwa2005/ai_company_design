@@ -13,7 +13,7 @@ from ai_company.cli import app
 from ai_company.db.models import Project
 from ai_company.enums import ProjectStatus
 from ai_company.services.secretary import start_goal
-from tests.conftest import answer_meeting_questions
+from tests.conftest import answer_meeting_questions, stagger_created
 
 GOALS = ("社内向けの勤怠集計CLIツールを作る", "社内向けの備品管理CLIツールを作る")
 
@@ -25,6 +25,7 @@ def _two_projects(session: Session) -> list[str]:
         answer_meeting_questions(session, pid)
         pids.append(pid)
     session.commit()
+    stagger_created(session, pids)
     return pids
 
 

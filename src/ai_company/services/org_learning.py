@@ -103,6 +103,16 @@ def derive_lessons(outcome: dict[str, Any]) -> list[str]:
     from ai_company.services.org_design import CLOSURE_CHECK_JA
 
     lessons: list[str] = []
+    rating = outcome.get("president_rating")
+    comment = str(outcome.get("president_comment") or "")
+    if isinstance(rating, int) and rating <= 2:
+        said = f"（{comment}）" if comment else ""
+        lessons.append(
+            f"社長の評価が低い（{rating}/5）{said}。同種の依頼では、受付で完成の目安と"
+            "使う人を具体的に確かめ、途中で社長に見せる確認事項を増やす"
+        )
+    elif isinstance(rating, int) and rating >= 4 and comment:
+        lessons.append(f"社長の評価 {rating}/5（{comment}）。同種の依頼ではこの進め方が参考になる")
     for r in outcome.get("roles") or []:
         n, tasks = int(r.get("repairs") or 0), int(r.get("tasks") or 0)
         if n >= REPAIR_LESSON_MIN or (tasks and n * 2 >= tasks and n > 0):
@@ -173,6 +183,8 @@ def outcome_text(outcome: dict[str, Any] | None) -> str:
     ]
     if "runs" in o:
         parts.append(f"起動 {o['runs']} 回")
+    if isinstance(o.get("president_rating"), int):
+        parts.append(f"社長評価 {o['president_rating']}/5")
     if o.get("qa_sections"):
         parts.append("品質保証部に追加: " + "・".join(str(x) for x in o["qa_sections"]))
     return "・".join(parts)

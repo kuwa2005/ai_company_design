@@ -107,12 +107,18 @@ def write_completion_report(session: Session, project_id: str) -> Path | None:
         lines.append(f"作業 {len(done)}/{len(work)} 件が完了しています（未完了あり）。")
 
     if str(project.status) == "DONE":
-        from ai_company.services.acceptance import accepted_at, accepted_note
+        from ai_company.services.acceptance import (
+            accepted_at,
+            accepted_note,
+            accepted_rating,
+        )
 
         when = accepted_at(session, project_id)
         if when is not None:
             note = accepted_note(session, project_id)
-            memo = f"（{_md(note)}）" if note else ""
+            rating = accepted_rating(session, project_id)
+            bits = ([f"評価 {rating}/5"] if rating else []) + ([_md(note)] if note else [])
+            memo = f"（{'・'.join(bits)}）" if bits else ""
             lines.append(f"\n社長が {when:%Y-%m-%d %H:%M}（UTC）に**検収**しました{memo}。")
         else:
             lines.append(

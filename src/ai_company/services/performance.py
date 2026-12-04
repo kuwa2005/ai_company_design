@@ -34,6 +34,7 @@ class Performance:
     repairs: int = 0
     repairs_by_dept: Counter[str] = field(default_factory=Counter)
     directives: int = 0
+    ratings: list[int] = field(default_factory=list)
     runs: int = 0
     lessons: list[str] = field(default_factory=list)
 
@@ -64,6 +65,13 @@ class Performance:
             out.append(f"  差し戻し: {self.repairs} 件（多い部: {top}）")
         else:
             out.append("  差し戻し: なし")
+        if self.ratings:
+            avg_rating = sum(self.ratings) / len(self.ratings)
+            low = sum(1 for r in self.ratings if r <= 2)
+            tail = f"・低評価 {low} 件" if low else ""
+            out.append(
+                f"  社長の評価: 平均 {avg_rating:.1f} / 5（{len(self.ratings)} 件{tail}）"
+            )
         if self.directives:
             out.append(f"  手直し: 社長の追加指示 {self.directives} 件")
         avg = self.runs / self.received
@@ -92,7 +100,7 @@ def _dept_name(dept_id: str | None) -> str:
 def build_performance(
     session: Session, *, days: int = 30, now: datetime | None = None
 ) -> Performance:
-    from ai_company.services.acceptance import accepted_at
+    from ai_company.services.acceptance import accepted_at, accepted_rating
     from ai_company.services.directives import DIRECTIVE_EVENT
 
     perf = Performance(days=days)
@@ -126,6 +134,9 @@ def build_performance(
                 perf.lead_hours.append(max(0.0, hours))
         if p.status == ProjectStatus.DONE and accepted_at(session, p.id) is not None:
             perf.accepted += 1
+            rating = accepted_rating(session, p.id)
+            if rating is not None:
+                perf.ratings.append(rating)
 
     tasks = list(session.scalars(select(Task).where(Task.project_id.in_(pids))).all())
     repaired_parents = {t.parent_task_id for t in tasks if t.kind == TaskKind.REPAIR}

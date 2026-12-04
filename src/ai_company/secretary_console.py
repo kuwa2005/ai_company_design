@@ -456,14 +456,22 @@ class SecretaryConsole:
         self.say("  1) 受け取る（検収）  2) 手直しを指示する  3) あとで")
         raw = self.ask("社長> ").strip()
         if raw in ("1", "受け取る", "検収", "受け取ります"):
+            raw_rating = self.ask(
+                "秘書: 出来はいかがでしたか？（1〜5。5 がいちばん良い。空のまま Enter で省略）> "
+            ).strip()
+            rating = int(raw_rating) if raw_rating in ("1", "2", "3", "4", "5") else None
             note = self.ask("秘書: ひとことあればどうぞ（空のまま Enter で省略）> ").strip()
             try:
                 with session_scope() as session:
-                    accept_project(session, st.project_id, note=note)
+                    accept_project(session, st.project_id, note=note, rating=rating)
             except ValueError as exc:
                 self.say(f"秘書: {exc}")
                 return
             self.say("秘書: 検収を記録しました。完了報告書にも書き加えました。お疲れさまでした。")
+            if rating is not None and rating <= 2:
+                self.say(
+                    "秘書: 評価は教訓として残し、次に似た依頼を受けるときの組織設計に生かします。"
+                )
         elif raw in ("2", "手直し", "指示"):
             self._directive("", st)
         else:

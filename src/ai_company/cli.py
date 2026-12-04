@@ -1359,6 +1359,9 @@ def directive_cmd(
 def accept_cmd(
     project: str | None = typer.Option(None, "--project", help="案件 ID（省略時は検収待ちの最古）"),
     note: str = typer.Option("", "--note", help="ひとこと（記録と完了報告書に残る）"),
+    rating: int | None = typer.Option(
+        None, "--rating", help="出来の評価 1〜5（組織の実績と次の組織設計の教訓に残る）"
+    ),
 ) -> None:
     """リリース候補を検収する（社長が受け取る）。手直しは「指示」で."""
     from ai_company.services.acceptance import accept_project, awaiting_acceptance
@@ -1372,7 +1375,7 @@ def accept_cmd(
                 raise typer.Exit(code=0)
             pid = waiting[0].id
         try:
-            proj = accept_project(session, pid, note=note)
+            proj = accept_project(session, pid, note=note, rating=rating)
         except ValueError as exc:
             console.print(str(exc), markup=False)
             raise typer.Exit(code=2) from None

@@ -81,13 +81,14 @@ def sort_projects(
     levels = priorities(session, [p.id for p in projects])
     due = deadlines(session, [p.id for p in projects])
 
-    def key(p: Project) -> tuple[int, int, float]:
+    def key(p: Project) -> tuple[int, int, float, str]:
         ts = p.created_at.timestamp() if p.created_at else 0.0
         d = due.get(p.id)
         return (
             rank(levels.get(p.id, NORMAL)),
             d.toordinal() if d else 10**9,
             -ts if newest_first else ts,
+            p.id,  # 同じ時刻に作られた案件でも順番を一定にする
         )
 
     return sorted(projects, key=key)

@@ -13,6 +13,7 @@ from ai_company.cli import app
 from ai_company.services import briefing as br
 from ai_company.services import priorities as pr
 from ai_company.services.secretary import start_goal
+from tests.conftest import stagger_created
 
 GOALS = (
     "社内向けの勤怠集計CLIツールを作る",
@@ -24,6 +25,7 @@ GOALS = (
 def _three(session: Session) -> list[str]:
     pids = [start_goal(session, g).project.id for g in GOALS]
     session.commit()
+    stagger_created(session, pids)
     return pids
 
 

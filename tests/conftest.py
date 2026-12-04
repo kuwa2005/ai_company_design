@@ -176,3 +176,24 @@ def disable_decision_gate(tmp_env: Path) -> None:
     write_settings_override(
         tmp_env, executive_meeting={"require_decisions_before_release": False}
     )
+
+
+def stagger_created(session: object, project_ids: list[str]) -> None:
+    """Give projects distinct ``created_at`` (1 s apart, in list order).
+
+    Projects inserted in one flush can share a timestamp (coarse clocks), which makes
+    "oldest / newest first" ordering ambiguous in tests about ordering.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import update
+
+    from ai_company.db.models import Project
+
+    base = datetime.now(UTC).replace(tzinfo=None) - timedelta(seconds=len(project_ids))
+    for i, pid in enumerate(project_ids):
+        session.execute(  # type: ignore[attr-defined]
+            update(Project).where(Project.id == pid).values(created_at=base + timedelta(seconds=i))
+        )
+    session.commit()  # type: ignore[attr-defined]
+    session.expire_all()  # type: ignore[attr-defined]

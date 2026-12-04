@@ -79,15 +79,17 @@ def test_console_accept(
     tmp_env: Path, db_session: Session, capsys: pytest.CaptureFixture[str]
 ) -> None:
     pid = _released(db_session)
-    answers = iter(["検収", "3", "検収", "1", "", "終了"])
+    answers = iter(["検収", "3", "検収", "1", "2", "画面がわかりにくい", "終了"])
     sc.run_console(runner="mock", input_fn=lambda _p: next(answers))
     out = capsys.readouterr().out
     assert "社長の検収待ち" in out
     assert "成果物を検収する" in out
     assert "あとでお聞きします" in out
     assert "検収を記録しました" in out
+    assert "次に似た依頼を受けるときの組織設計に生かします" in out
     db_session.expire_all()
     assert acc.accepted_at(db_session, pid) is not None
+    assert acc.accepted_rating(db_session, pid) == 2
 
 
 def test_console_accept_can_send_back(
@@ -101,3 +103,45 @@ def test_console_accept_can_send_back(
     db_session.expire_all()
     assert acc.accepted_at(db_session, pid) is None
     assert acc.awaiting_acceptance(db_session) == []  # back in progress
+
+
+def test_rating_feeds_history_report_and_performance(
+    db_session: Session, tmp_env: Path
+) -> None:
+    from sqlalchemy import select
+
+    from ai_company.db.models import OrgHistory
+    from ai_company.services.org_learning import history_hint_lines
+    from ai_company.services.performance import build_performance
+
+    pid = _released(db_session)
+    with pytest.raises(ValueError, match="1〜5"):
+        acc.accept_project(db_session, pid, rating=6)
+    # 解散した組織の実績（動的組織で進めた案件が持つ。ここでは直接作る）
+    db_session.add(
+        OrgHistory(
+            id="OH-test", project_id=pid, goal=GOAL, outcome={"released": True, "lessons": []}
+        )
+    )
+    db_session.flush()
+    acc.accept_project(db_session, pid, rating=2, note="集計の単位が違った")
+    history = db_session.scalars(select(OrgHistory).where(OrgHistory.project_id == pid)).one()
+    outcome = history.outcome or {}
+    assert outcome["president_rating"] == 2
+    assert outcome["president_comment"] == "集計の単位が違った"
+    assert any("社長の評価が低い（2/5）（集計の単位が違った）" in x for x in outcome["lessons"])
+    hints = "\n".join(history_hint_lines(db_session, GOAL, 3))
+    assert "社長評価 2/5" in hints and "社長の評価が低い" in hints
+    assert "（評価 2/5・集計の単位が違った）" in _report(pid)
+    text = "\n".join(build_performance(db_session).lines())
+    assert "社長の評価: 平均 2.0 / 5（1 件・低評価 1 件）" in text
+
+
+def test_accept_command_with_rating(tmp_env: Path, db_session: Session) -> None:
+    pid = _released(db_session)
+    out = CliRunner().invoke(app, ["accept", "--rating", "9"])
+    assert out.exit_code == 2 and "1〜5" in out.output
+    out = CliRunner().invoke(app, ["accept", "--rating", "5", "--note", "完璧"])
+    assert out.exit_code == 0, out.output
+    db_session.expire_all()
+    assert acc.accepted_rating(db_session, pid) == 5

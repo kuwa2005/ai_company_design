@@ -211,7 +211,11 @@ def _acceptance(session: Session, project: Project) -> list[str]:
         return ["まだリリース候補になっていません。なったら検収をお願いします。"]
     when = accepted_at(session, project.id)
     if when is not None:
-        return [f"{when:%Y-%m-%d} に検収済みです。"]
+        from ai_company.services.acceptance import accepted_rating
+
+        rating = accepted_rating(session, project.id)
+        tail = f"（社長の評価 {rating}/5）" if rating else ""
+        return [f"{when:%Y-%m-%d} に検収済みです{tail}。"]
     out = ["リリース候補で、社長の検収待ちです（「検収」で受け取る、「指示 …」で手直し）。"]
     report = report_path(project.id)
     if report is not None and report.exists():
