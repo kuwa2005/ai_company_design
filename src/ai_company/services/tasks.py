@@ -280,12 +280,16 @@ def list_tasks(
     return list(session.scalars(stmt).all())
 
 
-def list_ready_tasks(session: Session, *, limit: int | None = None) -> list[Task]:
+def list_ready_tasks(
+    session: Session, *, limit: int | None = None, project_id: str | None = None
+) -> list[Task]:
     stmt = (
         select(Task)
         .where(Task.status == TaskStatus.READY)
         .order_by(Task.priority.desc(), Task.created_at.asc())
     )
+    if project_id is not None:
+        stmt = stmt.where(Task.project_id == project_id)
     if limit is not None:
         stmt = stmt.limit(limit)
     return list(session.scalars(stmt).all())

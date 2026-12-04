@@ -311,12 +311,18 @@ def run_once(
     max_to_start: int | None = None,
     runner: RunnerKind = "mock",
     timeout_seconds: float | None = None,
+    project_id: str | None = None,
 ) -> SchedulerResult:
     """
     One scheduling cycle:
     cleanup -> READY -> Cost check -> reserve -> hire -> runner
     Re-fetches READY after each batch so review tasks enqueued mid-cycle can run.
     Mock runner batches currently-READY tasks and executes them in parallel.
+
+    ``project_id`` limits dispatch to that project's tasks (``start --autonomous``
+    / ``scheduler continue --project``): another project's leftovers, such as
+    the retries of an earlier failed run, must not run in its place.
+    Housekeeping (cleanup, budget revival, closure loops) stays global.
     """
     cfg = config or load_config()
     result = SchedulerResult()
@@ -360,7 +366,7 @@ def run_once(
         # Snapshot currently READY (independent of work that will enqueue mid-cycle)
         batch: list[tuple[Task, Worker]] = []
         while started + len(batch) < slots_budget:
-            ready = list_ready_tasks(session)
+            ready = list_ready_tasks(session, project_id=project_id)
             task = next(
                 (
                     t

@@ -111,6 +111,18 @@ CURSOR_AUTH_STOP_MESSAGE = (
 )
 
 
+def _stall_cycles(cfg: AppConfig) -> int:
+    """Idle cycles in a row before ``run_autonomous`` gives up as "stalled".
+
+    Waiting head briefs / attendance reviews fall back to templates after their
+    ``max_wait_cycles``; that must happen before the loop concludes nothing moves.
+    """
+    meeting = cfg.settings.executive_meeting
+    return (
+        max(meeting.head_llm.max_wait_cycles, meeting.attendance_review.max_wait_cycles) + 2
+    )
+
+
 def _time_window_stall(
     session: Session, sched: SchedulerResult, cfg: AppConfig
 ) -> BudgetWindowWait | None:
@@ -470,6 +482,24 @@ def _has_runnable_work(session: Session, project_id: str | None = None) -> bool:
     return int(session.scalar(stmt) or 0) > 0
 
 
+def _has_ready_or_running(session: Session, project_id: str) -> bool:
+    """READY / RUNNING left in the project.
+
+    Unlike ``_has_runnable_work`` this leaves out DEFERRED_BUDGET: a deferral that
+    can clear is revived to READY at the start of every cycle, so one still
+    deferred here is held by a sticky stop (circuit breaker, hard cap).
+    """
+    n = session.scalar(
+        select(func.count())
+        .select_from(Task)
+        .where(
+            Task.project_id == project_id,
+            Task.status.in_((TaskStatus.READY, TaskStatus.RUNNING)),
+        )
+    )
+    return int(n or 0) > 0
+
+
 def _complete_finished_projects(session: Session, result: AutonomousResult) -> list[str]:
     """Mark every ACTIVE project whose completion conditions hold as DONE.
 
@@ -600,6 +630,7 @@ def continue_until_gate(
             mock_succeed=mock_succeed,
             runner=runner,
             max_to_start=cfg.settings.scheduler.max_concurrent_workers,
+            project_id=project_id,
         )
         result.last_scheduler = sched
         result.started_total += sched.started
@@ -754,6 +785,8 @@ def run_autonomous(
     )
 
     denied_streak = 0
+    stall_streak = 0
+    stall_limit = _stall_cycles(cfg)
     for cycle in range(1, max_cycles + 1):
         result.cycles = cycle
         # A rejected/reconsidered old approval must not leave the company idle.
@@ -791,6 +824,7 @@ def run_autonomous(
             mock_succeed=mock_succeed,
             runner=runner,
             max_to_start=cfg.settings.scheduler.max_concurrent_workers,
+            project_id=project_id,
         )
         result.last_scheduler = sched
         result.started_total += sched.started
@@ -842,6 +876,29 @@ def run_autonomous(
                 progress("自動実行停止  理由=実行できるタスクがない（未完了）")
             result.project_status = project.status
             result.summaries.append(human_summary(session, project_id=project_id))
+            break
+
+        # Nothing ran and nothing can run: what is left only waits on work that
+        # failed (or on a person). Give waiting head briefs / attendance reviews
+        # their fallback cycles, then stop instead of spinning to max_cycles.
+        if (
+            sched.started == 0
+            and sched.deferred == 0
+            and not _has_ready_or_running(session, project_id)
+            and _pending_approvals(session) == 0
+        ):
+            stall_streak += 1
+        else:
+            stall_streak = 0
+        if stall_streak >= stall_limit:
+            result.stopped_reason = "stalled"
+            result.project_status = project.status
+            result.summaries.append(human_summary(session, project_id=project_id))
+            progress(
+                "自動実行停止  理由=失敗したタスク（または安全装置で止まったタスク）の後ろで"
+                "待っているタスクしか残っていません"
+                f"（{stall_limit}サイクル連続で起動なし）"
+            )
             break
 
         if cycle == max_cycles:

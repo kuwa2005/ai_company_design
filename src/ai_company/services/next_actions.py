@@ -10,6 +10,7 @@ from ai_company.enums import ProjectStatus, TaskStatus
 from ai_company.services.delivery_state import (
     _explain_block_reason,
     _policy_denied_ready,
+    cause_ja,
     project_delivery_phase,
 )
 
@@ -37,6 +38,79 @@ def infer_runner(
         stmt.order_by(Execution.started_at.desc(), Execution.id.desc()).limit(1)
     )
     return kind if kind in {"mock", "cursor"} else default
+
+
+def _circuit_note(session: Session) -> list[str]:
+    """Explain an open circuit breaker (too many failures) and when it closes."""
+    from datetime import UTC, timedelta
+
+    from ai_company.config import load_config
+    from ai_company.db.models import CircuitBreakerState
+    from ai_company.services.cost_governor import is_circuit_open
+
+    cfg = load_config()
+    open_, reason = is_circuit_open(session, cfg)
+    if not open_:
+        return []
+    state = session.scalar(
+        select(CircuitBreakerState).order_by(CircuitBreakerState.id.desc()).limit(1)
+    )
+    cb = cfg.settings.circuit_breaker
+    lines = [
+        f"安全装置（サーキットブレーカー）が作動中です（{reason}）。"
+        f"{cb.window_minutes}分間に{cb.failure_threshold}回以上失敗したため、"
+        "新しい起動を止めています。"
+    ]
+    if state is not None and state.opened_at is not None:
+        until = state.opened_at + timedelta(minutes=cb.cooldown_minutes)
+        local = until.replace(tzinfo=UTC).astimezone().strftime("%m/%d %H:%M")
+        lines.append(f"{local} 頃に自動で解除されます。原因を直してから再開してください。")
+    return lines
+
+
+def _stalled_guidance(session: Session, project_id: str | None, continue_cmd: str) -> list[str]:
+    """Which failed tasks hold the rest, why they failed, and what to run."""
+    from ai_company.db.models import Execution
+    from ai_company.services.result_parser import failure_cause_of
+
+    stmt = select(Task).where(Task.status == TaskStatus.FAILED)
+    if project_id:
+        stmt = stmt.where(Task.project_id == project_id)
+    failed = list(session.scalars(stmt.order_by(Task.created_at.asc())).all())
+    out: list[str] = []
+    circuit = _circuit_note(session)
+    if circuit:
+        out.extend(circuit)
+        out.append("")
+    out.append("失敗したタスクの原因を確かめてください。")
+    for t in failed[:8]:
+        last = session.scalar(
+            select(Execution)
+            .where(Execution.task_id == t.id)
+            .order_by(Execution.started_at.desc())
+            .limit(1)
+        )
+        cause = (
+            failure_cause_of(last.result_json, exit_code=last.exit_code) if last else ""
+        )
+        out.append("")
+        out.append(f"- {t.id}  「{t.title}」")
+        if cause:
+            out.append(f"  原因: {cause_ja(cause)}")
+        excerpt = (last.result_json or {}).get("stderr_excerpt") if last else None
+        if excerpt:
+            out.append(f"  Cursor のエラー出力: {excerpt}")
+        if last is not None and last.stderr_path:
+            out.append(f"  全文: {last.stderr_path}")
+    out.append("")
+    out.append("原因を直したら（例: Cursor の設定・ログイン）、上司に戻して続けます:")
+    for t in failed[:8]:
+        out.append(f"   ai-company task handoff-manager {t.id}")
+    out.append(f"   {continue_cmd}")
+    out.append("")
+    out.append("調査だけするなら:")
+    out.append("   ai-company status --debug")
+    return out
 
 
 def _cheapest(tasks: list[Task]) -> float:
@@ -100,6 +174,10 @@ def human_next_actions(
         "budget_wait": (
             "予算待ち（時間枠の上限）のため停止しました。"
             "同じ時間枠の中で再試行しても進まないため、空回りせずに止めています。"
+        ),
+        "stalled": (
+            "失敗したタスクの後ろで待っているタスクしか残っておらず、"
+            "このまま回しても進まないため停止しました。"
         ),
         "cursor_auth": (
             "Cursor の認証エラー（APIキーが無効、またはログイン切れ）のため停止しました。"
@@ -247,6 +325,11 @@ def human_next_actions(
         lines.append("   ai-company status --debug")
         for t in blocked:
             lines.append(f"   ai-company debug task {t.id}")
+        return "\n".join(lines)
+
+    # Priority 1.1: only work that waits on failed tasks is left
+    if stopped_reason == "stalled":
+        lines.extend(_stalled_guidance(session, project_id, continue_cmd))
         return "\n".join(lines)
 
     # Priority 1.2: Cursor cannot authenticate → log in, check, then continue

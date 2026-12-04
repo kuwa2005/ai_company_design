@@ -156,6 +156,9 @@ def failure_cause_of(
     if timed_out:
         return "timeout"
     data = result_json if isinstance(result_json, dict) else {}
+    if exit_code not in (None, 0) and data.get("parse_error") == "unparseable_or_missing_json":
+        # The CLI crashed before printing anything: its exit code is the cause.
+        return f"exit_code={int(exit_code)}"
     for key in ("evidence_error", "parse_error"):
         value = data.get(key)
         if value:

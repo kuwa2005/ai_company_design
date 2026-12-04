@@ -16,6 +16,7 @@ from ai_company.paths import data_dir, executions_dir, project_root
 from ai_company.services.audit import record_audit
 from ai_company.services.cursor_runner import (
     CURSOR_AUTH_ERROR,
+    cursor_error_excerpt,
     is_cursor_auth_error,
     run_cursor_cli,
 )
@@ -162,10 +163,13 @@ def run_cursor_worker(
         and parsed.ok
         and parsed.result is not None
     )
+    crashed = capture.exit_code not in (None, 0) and not capture.timed_out
+    stderr_excerpt = cursor_error_excerpt(capture.stderr) if crashed else ""
     progress(
         f"Cursor終了  {task.id}  終了コード={capture.exit_code}  "
         f"タイムアウト={capture.timed_out}  解析成功={parsed.ok}  "
         f"解析エラー={parsed.error}"
+        + (f"  エラー出力={stderr_excerpt}" if stderr_excerpt else "")
     )
     result_json: dict[str, Any] = parsed.result or {
         "status": "failed",
@@ -180,6 +184,12 @@ def run_cursor_worker(
         # missing_field:status): the supervisor and `status` show it.
         result_json["parse_error"] = parsed.error
     result_json["parse_kind"] = parse_kind
+    if crashed:
+        # Cursor itself failed (not our parser): keep its own words for status /
+        # escalation, and do not blame the output format for it.
+        result_json["exit_code"] = capture.exit_code
+        if stderr_excerpt:
+            result_json["stderr_excerpt"] = stderr_excerpt
     if not success and is_cursor_auth_error(f"{capture.stderr}\n{capture.stdout}"):
         # Every task would fail the same way: the autonomous loop stops on this.
         result_json["error_kind"] = CURSOR_AUTH_ERROR

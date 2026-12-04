@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -39,6 +40,24 @@ def is_cursor_auth_error(text: str) -> bool:
     """True when Cursor CLI output says it is not (validly) authenticated."""
     lower = (text or "").lower()
     return any(m in lower for m in _AUTH_ERROR_MARKERS)
+
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def cursor_error_excerpt(stderr: str, *, limit: int = 300) -> str:
+    """First lines of Cursor's error output, one line, redacted, for humans.
+
+    Shown when ``agent`` exits non-zero so the person sees *why* (an expired
+    plan, an unknown model, a bad flag…) instead of only "unparseable JSON".
+    """
+    from ai_company.services.redact import redact_text
+
+    text = _ANSI_RE.sub("", stderr or "")
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    one = " / ".join(lines)
+    one = redact_text(one)
+    return one if len(one) <= limit else one[: limit - 1] + "…"
 
 
 @dataclass(frozen=True)

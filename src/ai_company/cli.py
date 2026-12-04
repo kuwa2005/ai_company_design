@@ -319,6 +319,7 @@ def start_cmd(
                 "budget_wait": "予算待ち（時間枠の上限）",
                 "policy_denied": "権限で起動できないタスクのみ（要判断）",
                 "cursor_auth": "Cursorの認証エラー（agent login / CURSOR_API_KEY を確認）",
+                "stalled": "失敗タスクの後ろで待機のみ（要確認）",
             }.get(auto.stopped_reason, auto.stopped_reason)
             console.print(
                 f"[cyan]自動実行[/cyan] サイクル={auto.cycles} "
@@ -795,6 +796,7 @@ def scheduler_continue(
             "budget_wait": "予算待ち（時間枠の上限）",
             "policy_denied": "権限で起動できないタスクのみ（要判断）",
             "cursor_auth": "Cursorの認証エラー（agent login / CURSOR_API_KEY を確認）",
+            "stalled": "失敗タスクの後ろで待機のみ（要確認）",
         }.get(auto.stopped_reason, auto.stopped_reason)
         console.print(
             f"[cyan]継続実行[/cyan] 方式={runner_ja(runner)} "
