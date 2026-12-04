@@ -1182,11 +1182,40 @@ def request_cmd(
     runner: str = typer.Option(
         "cursor", "--runner", help="cursor（既定）| mock（動作確認用の模擬）"
     ),
+    base: str | None = typer.Option(
+        None,
+        "--base",
+        help="土台にする過去の案件 ID（その成果物を複製してから始める。台帳で探せる）",
+    ),
 ) -> None:
     """新しい依頼を出す（組織設計から最後まで自動で進め、ログも残す）."""
     from ai_company.secretary_console import run_request
+    from ai_company.services.reuse import base_note, set_pending_base, suggest_base
 
-    run_request(goal, runner=runner)
+    if base:
+        from ai_company.db.models import Project
+        from ai_company.services.reuse import BaseCandidate
+
+        with session_scope() as session:
+            proj = session.get(Project, base)
+            if proj is None:
+                console.print(f"土台にする案件が見つかりません: {base}", markup=False)
+                raise typer.Exit(code=2)
+            goal += base_note(BaseCandidate(proj.id, proj.name, 1.0, "", None, 0))
+    else:
+        with session_scope() as session:
+            cand = suggest_base(session, goal)
+        if cand is not None:
+            console.print(
+                f"（前に作った「{cand.name}」が似ています。"
+                f"土台にするなら --base {cand.project_id}）",
+                markup=False,
+            )
+    set_pending_base(base)
+    try:
+        run_request(goal, runner=runner)
+    finally:
+        set_pending_base(None)
 
 
 def resume_cmd(

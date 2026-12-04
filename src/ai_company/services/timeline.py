@@ -79,6 +79,9 @@ def _event_entry(event: AuditEvent) -> Entry | None:
         except ValueError:
             return None
         return Entry(at, f"納期を {d.month}/{d.day} に", et)
+    if et == "project_based_on":
+        n = int(meta.get("copied_files") or 0)
+        return Entry(at, f"過去の案件の成果物を土台に複製（{n} ファイル）", et)
     if et == "repair_task_created":
         return Entry(at, "品質保証部が差し戻し", et)
     if et == "closure_loop_spawned":

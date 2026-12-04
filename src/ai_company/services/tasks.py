@@ -45,9 +45,11 @@ def create_project(
     session.add(project)
     session.flush()
     from ai_company.config import load_config
-    from ai_company.services.project_dirs import ensure_project_dir
+    from ai_company.services.project_dirs import _git_init, ensure_project_dir
+    from ai_company.services.reuse import copy_base, take_pending_base
 
-    ensure_project_dir(project, git_init=load_config().settings.projects.git_init)
+    git_init = load_config().settings.projects.git_init
+    folder = ensure_project_dir(project, git_init=False)
     record_audit(
         session,
         event_type="project_created",
@@ -57,6 +59,21 @@ def create_project(
         target_id=project.id,
         metadata={"name": name},
     )
+    base = take_pending_base()
+    if base:
+        # 土台の成果物を先に複製し、git の最初の版に含める（以後の変更だけが証跡になる）
+        copied = copy_base(base, folder / "work")
+        record_audit(
+            session,
+            event_type="project_based_on",
+            actor_type="human",
+            actor_id="owner",
+            target_type="project",
+            target_id=project.id,
+            metadata={"base_project_id": base, "copied_files": copied},
+        )
+    if git_init:
+        _git_init(folder / "work")
     return project
 
 

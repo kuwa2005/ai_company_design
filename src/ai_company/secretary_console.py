@@ -405,14 +405,41 @@ class SecretaryConsole:
                 goal = goal[len(prefix):].strip()
         self.say(f"秘書: 「{goal}」を新しい依頼として承ります。")
         goal = self._intake(goal)
+        goal, base = self._offer_base(goal)
         self._estimate(goal)
         if not self.confirm("秘書: 始めてよろしいですか？"):
             self.say("秘書: 取りやめました。")
             return
         self.say("秘書: 組織を設計して、最後まで進めます（Ctrl+C で中断できます）。")
-        project_id = run_request(goal, runner=self.runner)
+        from ai_company.services.reuse import set_pending_base
+
+        set_pending_base(base)
+        try:
+            project_id = run_request(goal, runner=self.runner)
+        finally:
+            set_pending_base(None)
         if project_id:
             self.selected = project_id
+
+    def _offer_base(self, goal: str) -> tuple[str, str | None]:
+        """似た過去の成果物があれば、土台にするか聞く（選べば依頼文に土台の説明を足す）."""
+        from ai_company.db import session_scope
+        from ai_company.services.reuse import base_note, suggest_base
+
+        with session_scope() as session:
+            cand = suggest_base(session, goal)
+        if cand is None:
+            return goal, None
+        rating = f"・評価 {cand.rating}/5" if cand.rating else ""
+        self.say(
+            f"秘書: 前に作った「{_short(cand.name)}」（{cand.state}{rating}・"
+            f"{cand.files} ファイル）が似ています。"
+        )
+        reply = self.ask("秘書: これを土台にしますか？ [y/N] ").strip().lower()
+        if reply not in ("y", "yes", "はい"):
+            return goal, None
+        self.say("秘書: 土台にします。担当者は既存の部分を生かして、違う点だけを作ります。")
+        return goal + base_note(cand), cand.project_id
 
     def _intake(self, goal: str) -> str:
         """依頼文から分からないことだけを短く聞き、答えを依頼文に補足する."""
