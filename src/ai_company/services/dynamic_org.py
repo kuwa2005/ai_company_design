@@ -26,6 +26,10 @@ from ai_company.ids import new_id
 # 部長は読み取り専用（部下の失敗を受けた再計画 replan だけを行う）。固定の部長と同じ扱い。
 HEAD_PERMISSIONS: tuple[str, ...] = ("code.read", "validation.read", "project.report")
 
+# 案件が課を足せる常設の部（品質保証部だけ。秘書室には足せない）
+QA_DEPARTMENT = "quality_assurance"
+STANDING_PARENTS: tuple[str, ...] = (QA_DEPARTMENT,)
+
 
 @dataclass
 class RoleSpec:
@@ -74,7 +78,36 @@ def load_registry(session: Session) -> None:
         session.rollback()
         return
     dyn_roles, dyn_depts = _to_registry(units, roles)
-    dynamic_registry.merge(dyn_roles, dyn_depts)
+    dynamic_registry.merge(dyn_roles, dyn_depts, _extra_sections(units, roles))
+
+
+def _extra_sections(
+    units: list[OrgUnit], roles: list[OrgRole]
+) -> list[dynamic_registry.DynExtraSection]:
+    """Sections a project added to a standing department (品質保証部の課)."""
+    out: list[dynamic_registry.DynExtraSection] = []
+    for s in units:
+        if s.kind != "section" or s.parent_id not in STANDING_PARENTS:
+            continue
+        members = tuple(
+            r.role_id
+            for r in roles
+            if r.project_id == s.project_id and r.section_id == s.unit_id
+        )
+        out.append(
+            dynamic_registry.DynExtraSection(
+                department_id=str(s.parent_id),
+                project_id=s.project_id,
+                section=DynSection(
+                    id=s.unit_id,
+                    name_ja=s.name_ja,
+                    handles=s.description or "",
+                    member_roles=members,
+                ),
+                dissolved=s.dissolved_at is not None,
+            )
+        )
+    return out
 
 
 def _to_registry(
@@ -168,6 +201,34 @@ def persist_org(
             for role in section.roles:
                 pos += 1
                 session.add(_role_row(project_id, role, pos))
+    session.flush()
+    load_registry(session)
+
+
+def persist_qa_sections(
+    session: Session, *, project_id: str, sections: list[SectionSpec]
+) -> None:
+    """Add the project's own sections to the standing 品質保証部."""
+    if not sections:
+        return
+    pos = 900
+    for section in sections:
+        pos += 1
+        session.add(
+            OrgUnit(
+                id=new_id("ORGU"),
+                project_id=project_id,
+                kind="section",
+                unit_id=section.id,
+                parent_id=QA_DEPARTMENT,
+                name_ja=section.name_ja,
+                description=section.handles,
+                position=pos,
+            )
+        )
+        for role in section.roles:
+            pos += 1
+            session.add(_role_row(project_id, role, pos))
     session.flush()
     load_registry(session)
 
@@ -305,5 +366,14 @@ def org_chart_lines(project_id: str) -> list[str]:
             lines.append(f"  - {section.name_ja}: {section.handles}")
             for r in roles:
                 if r.department_id == dept.id and r.section_id == section.id:
+                    lines.append(f"      担当: {r.title_ja} — {r.handles}")
+    extra = dynamic_registry.extra_sections_of_project(project_id)
+    if extra:
+        lines.append("■ 品質保証部（常設）に、この案件のために立ち上げた課")
+        for e in extra:
+            state = "（解散済み）" if e.dissolved else ""
+            lines.append(f"  - {e.section.name_ja}{state}: {e.section.handles}")
+            for r in roles:
+                if r.section_id == e.section.id and r.department_id == e.department_id:
                     lines.append(f"      担当: {r.title_ja} — {r.handles}")
     return lines

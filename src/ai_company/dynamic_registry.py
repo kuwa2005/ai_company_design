@@ -60,9 +60,20 @@ class DynDepartment:
     dissolved: bool = False
 
 
+@dataclass(frozen=True)
+class DynExtraSection:
+    """A section a project adds to a standing department (品質保証部の課)."""
+
+    department_id: str
+    project_id: str
+    section: DynSection
+    dissolved: bool = False
+
+
 _lock = threading.Lock()
 _roles: dict[str, DynRole] = {}
 _departments: dict[str, DynDepartment] = {}
+_extra: dict[tuple[str, str], DynExtraSection] = {}
 
 
 def project_tag(project_id: str) -> str:
@@ -83,25 +94,34 @@ def replace_all(roles: list[DynRole], departments: list[DynDepartment]) -> None:
     Mock workers run in threads and each opens a session; rebinding the module
     globals is atomic, so a concurrent lookup sees either the old or the new view.
     """
-    global _roles, _departments
+    global _roles, _departments, _extra
     new_roles = {r.id: r for r in roles}
     new_departments = {d.id: d for d in departments}
     with _lock:
         _roles = new_roles
         _departments = new_departments
+        _extra = {}
 
 
-def merge(roles: list[DynRole], departments: list[DynDepartment]) -> None:
+def merge(
+    roles: list[DynRole],
+    departments: list[DynDepartment],
+    extra_sections: list[DynExtraSection] | None = None,
+) -> None:
     """Upsert rows read from the DB, keeping entries this process added.
 
     A session that opens while another one holds a not-yet-committed org must
     not hide that org from the process (org rows are never deleted; dissolution
     is a flag, so an upsert carries it).
     """
-    global _roles, _departments
+    global _roles, _departments, _extra
     with _lock:
         _roles = {**_roles, **{r.id: r for r in roles}}
         _departments = {**_departments, **{d.id: d for d in departments}}
+        _extra = {
+            **_extra,
+            **{(e.department_id, e.section.id): e for e in extra_sections or []},
+        }
 
 
 def clear() -> None:
@@ -112,6 +132,16 @@ def get_role(role_id: str | None) -> DynRole | None:
     if not role_id:
         return None
     return _roles.get(str(role_id))
+
+
+def get_extra_section(dept_id: str | None, section_id: str | None) -> DynExtraSection | None:
+    if not dept_id or not section_id:
+        return None
+    return _extra.get((str(dept_id), str(section_id)))
+
+
+def extra_sections_of_project(project_id: str) -> list[DynExtraSection]:
+    return [e for e in _extra.values() if e.project_id == project_id]
 
 
 def get_department(dept_id: str | None) -> DynDepartment | None:

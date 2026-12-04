@@ -50,6 +50,9 @@
       "risk_level": "low"
     }
   ],
+  "qa_sections": [
+    {"id": "learner_view", "name_ja": "受講者目線検証課", "handles": "受講者目線の分かりやすさ", "focus": "中級者が独力で演習を終えられるか。専門用語に説明があるか"}
+  ],
   "closure_checks": ["still_needed", "usability", "quality"],
   "open_questions": [{"question": "社長に確認したいこと", "decider": "president"}],
   "confidence": 0.8
@@ -63,6 +66,9 @@
 - `permissions` は、コンテキストの「Permission ceiling」にある権限だけ。資料を書く担当は `code.read`・`code.edit`・`code.commit` が基本。上限外の権限を書いた役割は採用されない
 - `workflow` の `role` は、あなたが設計した役割の id。`depends_on` は前提となる作業の `key`
 - `deliverables` はリポジトリ内の相対パス（`..` や絶対パスは不可）
+- `qa_sections` は、常設の品質保証部に**この案件のために足す課**（任意・2 課まで）。依頼に固有の検証観点があるときだけ設計する
+  - 各課に検証担当が 1 人置かれ、この案件の作業すべてを独立に検証する（通常の検証に加えて行われる）
+  - 書けるのは課の名前・担当範囲（`handles`）・検証の観点（`focus`、1500字以内）だけ。権限・合否の基準・報告先は会社が決める
 - `closure_checks` は、作業がすべて終わった後、出荷前に回す点検（この案件の「完了」の定義）。次から依頼に必要なものだけ選ぶ:
   `still_needed`（残件は本当に無いか）/ `project_health`（計画の健全性）/ `product_fit`（依頼の目的に合っているか）/
   `usability`（使い勝手・読みやすさ）/ `customer_success`（導入・定着）/ `it_operations`（運用・権限）/

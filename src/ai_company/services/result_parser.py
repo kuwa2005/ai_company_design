@@ -591,6 +591,7 @@ ORG_PLAN_LIMITS = {
     "depends_on": 8,
     "open_questions": 3,
     "closure_checks": 12,
+    "qa_sections": 2,
 }
 _ORG_STATUSES = frozenset({"completed", "template"})
 ORG_DELIVERABLE_TYPES = frozenset({"software", "document", "research", "mixed", "other"})
@@ -752,12 +753,36 @@ def parse_org_design_result(stdout: str) -> ParsedResult:
     checks = _str_list(data.get("closure_checks"), max_items=lim["closure_checks"], max_len=32)
     if checks is None:
         notes.append("closure_checks_ignored")
+    # 品質保証部に足す課（形が不正なら足さない。不採用にはしない）
+    qa_sections: list[dict[str, str]] = []
+    raw_qa = data.get("qa_sections") or []
+    if not isinstance(raw_qa, list):
+        notes.append("qa_sections_ignored")
+        raw_qa = []
+    for rq in raw_qa[: lim["qa_sections"]]:
+        if not isinstance(rq, dict):
+            notes.append("qa_sections_ignored")
+            continue
+        qid = _org_str(rq.get("id"), 64)
+        qname = _org_str(rq.get("name_ja"), lim["name"])
+        if qid is None or qname is None:
+            notes.append("qa_sections_ignored")
+            continue
+        qa_sections.append(
+            {
+                "id": qid,
+                "name_ja": qname,
+                "handles": str(rq.get("handles") or "")[: lim["text"]],
+                "focus": str(rq.get("focus") or "")[: lim["instructions"]],
+            }
+        )
     return ParsedResult(
         ok=True,
         result={
             "status": "completed",
             "deliverable_type": dtype,
             "closure_checks": checks,
+            "qa_sections": qa_sections,
             "summary": str(data.get("summary") or "")[: lim["summary"]],
             "departments": departments,
             "workflow": workflow,

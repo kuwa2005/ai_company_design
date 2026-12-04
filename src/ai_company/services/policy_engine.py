@@ -93,6 +93,12 @@ def permissions_for_role(config: AppConfig, role: str) -> set[str]:
             # 上限が後から狭められたら、既存の役割にもすぐ効く。
             if dyn.dissolved:
                 return set()
+            if dyn.department_id == "quality_assurance":
+                # 品質保証部に立ち上げた課の検証役: 権限は組織設計ではなく、社長が管理する
+                # 固定の検証役（document_reviewer）のプロファイルに従う
+                qa = profiles.get("document_reviewer") or profiles.get("validation_reviewer")
+                perms = set((qa or {}).get("permissions") or []) if isinstance(qa, dict) else set()
+                return perms - {"*"}
             ceiling = set(config.settings.org_design.permission_ceiling)
             return set(dyn.permissions) & ceiling - {"*"}
     if profile is None:

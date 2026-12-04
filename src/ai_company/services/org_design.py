@@ -47,6 +47,8 @@ from ai_company.services.dynamic_org import (
 from ai_company.services.redact import redact_obj, redact_text, single_line
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from sqlalchemy.orm import Session
 
     from ai_company.db.models import Project, Task
@@ -117,6 +119,8 @@ class OrgDecision:
     rejected: list[str] = field(default_factory=list)  # 見送り（議事録・監査に残す）
     # 完了前の点検の観点（None = 指定なし → 設定どおり全観点）
     closure_checks: list[str] | None = None
+    # 品質保証部（常設）に足す課。各課の検証役が案件の全作業を独立に検証する
+    qa_sections: list[SectionSpec] = field(default_factory=list)
     open_questions: list[dict[str, str]] = field(default_factory=list)
     fatal: str | None = None
 
@@ -410,7 +414,58 @@ def validate_org_plan(
                 decision.rejected.append(f"担当する作業が無い部を見送り（{dept.name_ja}）")
         decision.departments = kept
     decision.closure_checks = _validate_closure_checks(plan.get("closure_checks"), decision)
+    if decision.fatal is None:
+        decision.qa_sections = _validate_qa_sections(
+            plan.get("qa_sections") or [], decision, base_ok=base_ok, project_id=project_id
+        )
     return decision
+
+
+QA_ROLE_SUFFIX = "_checker"
+
+
+def _validate_qa_sections(
+    raw: list[Any],
+    decision: OrgDecision,
+    *,
+    base_ok: Callable[[str, str], str | None],
+    project_id: str,
+) -> list[SectionSpec]:
+    """品質保証部に足す課。権限・合否の基準・報告先は秘書が決める（組織設計は観点だけ）."""
+    from ai_company.org import department_by_id
+    from ai_company.services.dynamic_org import QA_DEPARTMENT
+
+    fixed_sections = {sec.id for sec in department_by_id(QA_DEPARTMENT).sections}
+    out: list[SectionSpec] = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        raw_id = str(item.get("id") or "").strip().lower()
+        if raw_id in fixed_sections:
+            decision.rejected.append(f"品質保証部の課 id が固定の課と重複（{raw_id}）")
+            continue
+        base = base_ok(raw_id, "品質保証部の課")
+        if base is None:
+            continue
+        name = _clean(item.get("name_ja"), 60)
+        if not name:
+            decision.rejected.append(f"名前の無い品質保証部の課を見送り（{base}）")
+            continue
+        sec_id = dynamic_registry.dynamic_id(base, project_id)
+        handles = _clean(item.get("handles"), 400)
+        role = RoleSpec(
+            id=dynamic_registry.dynamic_id(base + QA_ROLE_SUFFIX, project_id),
+            title_ja=f"{name}の検証担当",
+            handles=handles or f"{name}の観点で、この案件の作業を独立に検証する",
+            instructions=redact_text(str(item.get("focus") or ""))[:1500],
+            permissions=[],  # 実際の権限は固定の検証役のプロファイル（policy_engine）
+            department_id=QA_DEPARTMENT,
+            section_id=sec_id,
+            layer="worker",
+            reports_to="qa_director",
+        )
+        out.append(SectionSpec(id=sec_id, name_ja=name, handles=handles, roles=[role]))
+    return out
 
 
 def _validate_closure_checks(raw: Any, decision: OrgDecision) -> list[str] | None:
@@ -556,6 +611,10 @@ def _stand_up(
 
     project_id = task.project_id
     persist_org(session, project_id=project_id, departments=decision.departments)
+    if decision.qa_sections:
+        from ai_company.services.dynamic_org import persist_qa_sections
+
+        persist_qa_sections(session, project_id=project_id, sections=decision.qa_sections)
     filed: dict[str, Task] = {}
     staffed: set[str] = set()
     for i, item in enumerate(decision.workflow):
@@ -863,6 +922,10 @@ def _write_minutes(
         for t in filed:
             who = _md_inline(role_ja(t.role_required))
             lines.append(f"- {t.id} 「{_md_inline(t.title)}」 担当={who}")
+        if decision.qa_sections:
+            lines += ["", "## 品質保証部に立ち上げた課（作業はすべてここでも独立に検証）", ""]
+            for sec in decision.qa_sections:
+                lines.append(f"- {_md_inline(sec.name_ja)}: {_md_inline(sec.handles)}")
         lines += ["", "## 完了の定義（出荷前の点検）", ""]
         if decision.closure_checks:
             lines += [f"- {CLOSURE_CHECK_JA.get(c, c)}" for c in decision.closure_checks]

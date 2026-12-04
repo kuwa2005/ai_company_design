@@ -82,7 +82,12 @@ def _dynamic_role_prompt(dyn: Any) -> str:
     from ai_company.org import unit_label
     from ai_company.services.redact import redact_text
 
-    path = prompts_dir() / "dynamic_role.md"
+    name = (
+        "qa_section_reviewer.md"
+        if dyn.department_id == "quality_assurance"
+        else "dynamic_role.md"
+    )
+    path = prompts_dir() / name
     base = (
         path.read_text(encoding="utf-8")
         if path.exists()

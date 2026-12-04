@@ -363,6 +363,9 @@ def home_of_role(role_id: str) -> tuple[Department, Section | None] | None:
 
     dyn_role = dynamic_registry.get_role(role_id)
     if dyn_role is not None:
+        extra = _extra_section(dyn_role.department_id, dyn_role.section_id)
+        if extra is not None:
+            return department_by_id(dyn_role.department_id), extra
         dyn_dept = _dynamic_department(dyn_role.department_id)
         if dyn_dept is not None:
             if dyn_role.section_id is None:
@@ -403,7 +406,18 @@ def section_by_id(dept_id: str, section_id: str | None) -> Section | None:
     for section in department_by_id(dept_id).sections:
         if section.id == section_id:
             return section
-    return None
+    return _extra_section(dept_id, section_id)
+
+
+def _extra_section(dept_id: str | None, section_id: str | None) -> Section | None:
+    """A section a project added to a standing department (品質保証部の課)."""
+    from ai_company import dynamic_registry
+
+    extra = dynamic_registry.get_extra_section(dept_id, section_id)
+    if extra is None:
+        return None
+    s = extra.section
+    return Section(id=s.id, name_ja=s.name_ja, member_roles=s.member_roles, handles=s.handles)
 
 
 def org_unit_for_task(

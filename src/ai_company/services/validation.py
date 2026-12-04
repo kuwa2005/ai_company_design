@@ -107,6 +107,41 @@ def _review_types_for_deliverable(parent: Task, review_types: list[str]) -> list
     return review_types
 
 
+QA_FOCUS_PREFIX = "qa_focus_"
+
+
+def project_qa_reviewers(project_id: str | None) -> list[str]:
+    """品質保証部にこの案件のために立ち上げた課の検証役（解散前のもの）."""
+    from ai_company import dynamic_registry
+
+    if not project_id:
+        return []
+    return sorted(
+        r.id
+        for r in dynamic_registry.roles_of_project(project_id)
+        if r.department_id == "quality_assurance" and not r.dissolved
+    )
+
+
+def _with_qa_sections(parent: Task, review_types: list[str]) -> list[str]:
+    """案件の品質保証部の課ごとに、独立した検証を 1 つ足す（上限は組織設計で 2 課）."""
+    extra = [
+        f"{QA_FOCUS_PREFIX}{i}"
+        for i in range(1, len(project_qa_reviewers(parent.project_id)) + 1)
+    ]
+    return [*review_types, *[t for t in extra if t not in review_types]]
+
+
+def reviewer_for(review_type: str, project_id: str | None) -> str:
+    if review_type.startswith(QA_FOCUS_PREFIX):
+        roles = project_qa_reviewers(project_id)
+        try:
+            return roles[int(review_type[len(QA_FOCUS_PREFIX):]) - 1]
+        except (ValueError, IndexError):
+            return "document_reviewer"
+    return REVIEW_TYPE_TO_ROLE.get(review_type, "reviewer")
+
+
 def repair_owner(parent: Task) -> dict[str, Any]:
     """Who repairs a rejected task: a dynamic role keeps its own work (and 部/課).
 
@@ -167,6 +202,7 @@ def start_validation_gate(
         parent.risk_level or "medium", cfg, phase_gate=phase_key
     )
     review_types = _review_types_for_deliverable(parent, review_types)
+    review_types = _with_qa_sections(parent, review_types)
     plan = ValidationPlan(
         id=new_id("VPLAN"),
         task_id=parent.id,
@@ -200,7 +236,7 @@ def start_validation_gate(
 
     validation_task_ids: list[str] = []
     for rtype in review_types:
-        role = REVIEW_TYPE_TO_ROLE.get(rtype, "reviewer")
+        role = reviewer_for(rtype, parent.project_id)
         from ai_company.services.staffing import ensure_staffing_request
 
         ensure_staffing_request(
