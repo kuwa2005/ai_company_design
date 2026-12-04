@@ -24,6 +24,7 @@ _HARD_MARKERS = (
     "circuit",
     "monthly_hard",
     "project_hard",
+    "project_max_runs",
     "data_destruction",
     "auth_fail",
     "payment",

@@ -28,10 +28,19 @@ class MonthlyBudget(BaseModel):
     hard_limit_usd: float = 0.0
 
 
+class ProjectLimits(BaseModel):
+    """暴走止め（案件ごと）。上限に達したら止めて社長に引き上げを聞く。0 は無効."""
+
+    max_worker_runs: int = 150
+    # 社長が承認したときに引き上げる回数（0 なら max_worker_runs と同じだけ）
+    raise_step: int = 0
+
+
 class BudgetLimits(BaseModel):
     hourly: HourlyBudget = Field(default_factory=HourlyBudget)
     daily: DailyBudget = Field(default_factory=DailyBudget)
     monthly: MonthlyBudget = Field(default_factory=MonthlyBudget)
+    project: ProjectLimits = Field(default_factory=ProjectLimits)
 
 
 class UsageTier(BaseModel):

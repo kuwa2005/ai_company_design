@@ -11,6 +11,11 @@ budget:
   monthly:
     soft_limit_usd: 0
     hard_limit_usd: 0
+  # 暴走止め（案件ごとの Worker 起動回数の上限）。達したら止めて社長に引き上げを聞く。0 で無効。
+  # 模擬実行の目安: Web 勤怠 41 回・小さな CLI 32 回（差し戻しが多いと 2〜3 倍）
+  project:
+    max_worker_runs: 150
+    raise_step: 0   # 承認 1 回で引き上げる回数（0 = max_worker_runs と同じ）
 
 usage_policy:
   normal:

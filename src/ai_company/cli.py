@@ -440,6 +440,7 @@ def start_cmd(
                 "cursor_auth": "Cursorの認証エラー（agent login / CURSOR_API_KEY を確認）",
                 "cursor_sandbox": "Cursorのサンドボックスが起動できない（doctor で確認）",
                 "stalled": "失敗タスクの後ろで待機のみ（要確認）",
+            "run_limit": "暴走止め（案件の起動回数の上限。社長の承認待ち）",
             }.get(auto.stopped_reason, auto.stopped_reason)
             console.print(
                 f"[cyan]自動実行[/cyan] サイクル={auto.cycles} "
@@ -950,6 +951,7 @@ def scheduler_continue(
             "cursor_auth": "Cursorの認証エラー（agent login / CURSOR_API_KEY を確認）",
             "cursor_sandbox": "Cursorのサンドボックスが起動できない（doctor で確認）",
             "stalled": "失敗タスクの後ろで待機のみ（要確認）",
+            "run_limit": "暴走止め（案件の起動回数の上限。社長の承認待ち）",
         }.get(auto.stopped_reason, auto.stopped_reason)
         console.print(
             f"[cyan]継続実行[/cyan] 方式={runner_ja(runner)} "

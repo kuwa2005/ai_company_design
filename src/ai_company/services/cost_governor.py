@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -267,6 +268,16 @@ def evaluate(
             usage_ratio=snap.soft_usage_ratio,
         )
 
+    # 案件ごとの暴走止め（社長が引き上げるまで止める）
+    limit = project_run_limit(session, task.project_id, cfg)
+    if limit > 0 and project_run_count(session, task.project_id) >= limit:
+        return CostVerdict(
+            decision=CostDecision.DENY,
+            reason=f"{PROJECT_RUN_LIMIT_REASON}:{limit}",
+            effective_max_workers=0,
+            usage_ratio=snap.soft_usage_ratio,
+        )
+
     # hard monthly ($0 hard = subscription mode: do not block on internal USD ledger)
     hard = cfg.budget.budget.monthly.hard_limit_usd
     if hard > 0 and snap.spent + snap.reserved + task.estimated_cost > hard:
@@ -517,11 +528,129 @@ def spend_budget(
     )
 
 
+_STICKY_DENY = ("monthly_hard", "project_hard", "usage_exhausted", "circuit", "project_max_runs")
+
+PROJECT_RUN_LIMIT_REASON = "project_max_runs"
+RAISE_LIMIT_ACTION = "project.raise_run_limit"
+_RAISED_EVENT = "project_run_limit_raised"
+
+
+def project_run_count(session: Session, project_id: str) -> int:
+    """この案件で起動した Worker の回数（実装・検証・判定・点検すべて）."""
+    from ai_company.db.models import Execution
+
+    return int(
+        session.scalar(
+            select(func.count())
+            .select_from(Execution)
+            .join(Task, Task.id == Execution.task_id)
+            .where(Task.project_id == project_id)
+        )
+        or 0
+    )
+
+
+def project_run_limit(session: Session, project_id: str, cfg: AppConfig) -> int:
+    """設定の上限 + 社長が承認した引き上げ分。0 は無効."""
+    from ai_company.db.models import AuditEvent
+
+    lim = cfg.budget.budget.project
+    if lim.max_worker_runs <= 0:
+        return 0
+    raises = int(
+        session.scalar(
+            select(func.count())
+            .select_from(AuditEvent)
+            .where(AuditEvent.event_type == _RAISED_EVENT, AuditEvent.target_id == project_id)
+        )
+        or 0
+    )
+    step = lim.raise_step if lim.raise_step > 0 else lim.max_worker_runs
+    return lim.max_worker_runs + raises * step
+
+
+def _project_of_approval(approval: Any) -> str | None:
+    import re
+
+    m = re.search(r"project=([A-Za-z0-9_-]+)", approval.reason or "")
+    return m.group(1) if m else None
+
+
+def pending_limit_raise(session: Session, project_id: str) -> Any:
+    from ai_company.db.models import Approval
+
+    for pending in session.scalars(
+        select(Approval).where(
+            Approval.action == RAISE_LIMIT_ACTION, Approval.status == "PENDING"
+        )
+    ).all():
+        if _project_of_approval(pending) == project_id:
+            return pending
+    return None
+
+
+def request_limit_raise(session: Session, *, project_id: str, limit: int) -> Any:
+    """上限に達した案件について、社長に引き上げを聞く（案件ごとに 1 件だけ）."""
+    from ai_company.db.models import Approval
+    from ai_company.services.audit import record_audit
+    from ai_company.services.progress import emit as progress
+
+    existing = pending_limit_raise(session, project_id)
+    if existing is not None:
+        return existing
+    approval = Approval(
+        id=new_id("APPR"),
+        action=RAISE_LIMIT_ACTION,
+        requested_by="cost_governor",
+        approved_by=None,
+        status="PENDING",
+        reason=f"案件の Worker 起動回数が上限（{limit} 回）に達しました; project={project_id}",
+    )
+    session.add(approval)
+    session.flush()
+    progress(
+        f"暴走止め  案件={project_id}  起動回数の上限 {limit} 回に到達 → 社長に確認"
+        f"  承認={approval.id}"
+    )
+    record_audit(
+        session,
+        event_type="approval_requested",
+        actor_type="system",
+        actor_id="cost_governor",
+        target_type="approval",
+        target_id=approval.id,
+        metadata={"project_id": project_id, "limit": limit, "target": "human"},
+    )
+    return approval
+
+
+def apply_limit_raise(session: Session, approval: Any, *, resolved_by: str) -> int | None:
+    """承認された引き上げを記録し、止めていた作業を戻す。新しい上限を返す."""
+    from ai_company.services.audit import record_audit
+
+    project_id = _project_of_approval(approval)
+    if not project_id:
+        return None
+    record_audit(
+        session,
+        event_type=_RAISED_EVENT,
+        actor_type="human",
+        actor_id=resolved_by,
+        target_type="project",
+        target_id=project_id,
+        metadata={"approval_id": approval.id},
+    )
+    session.flush()
+    revive_deferred_budget_tasks(session)
+    return project_run_limit(session, project_id, load_config())
+
+
 def deny_and_defer(session: Session, *, task: Task, verdict: CostVerdict) -> None:
-    if verdict.decision == CostDecision.DENY and verdict.reason.startswith(
-        ("monthly_hard", "project_hard", "usage_exhausted", "circuit")
-    ):
+    if verdict.decision == CostDecision.DENY and verdict.reason.startswith(_STICKY_DENY):
         task.status = TaskStatus.DEFERRED_BUDGET
+        if verdict.reason.startswith(PROJECT_RUN_LIMIT_REASON):
+            limit = int(verdict.reason.rsplit(":", 1)[-1] or 0)
+            request_limit_raise(session, project_id=task.project_id, limit=limit)
     # THROTTLE/DEFER leave as READY for later
     session.flush()
     record_audit(
@@ -549,9 +678,13 @@ def revive_deferred_budget_tasks(
     for task in deferred:
         verdict = evaluate(session, task=task, config=cfg)
         sticky = verdict.decision == CostDecision.DENY and verdict.reason.startswith(
-            ("monthly_hard", "project_hard", "usage_exhausted", "circuit")
+            _STICKY_DENY
         )
         if sticky:
+            if verdict.reason.startswith(PROJECT_RUN_LIMIT_REASON):
+                # 「いいえ」の後に再開を試みたら、もう一度社長に聞く
+                limit = int(verdict.reason.rsplit(":", 1)[-1] or 0)
+                request_limit_raise(session, project_id=task.project_id, limit=limit)
             continue
         task.status = TaskStatus.READY
         revived += 1

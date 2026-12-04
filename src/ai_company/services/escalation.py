@@ -29,6 +29,7 @@ _HUMAN_DIRECT_PREFIXES = (
     "circuit",
     "monthly_hard",
     "project_hard",
+    "project_max_runs",
 )
 
 
@@ -433,6 +434,11 @@ def resolve_approval(
         metadata={"note": note},
     )
 
+    if approve and approval.action == "project.raise_run_limit":
+        from ai_company.services.cost_governor import apply_limit_raise
+
+        apply_limit_raise(session, approval, resolved_by=resolved_by)
+        return approval
     if approve and "task=" in approval.reason:
         part = approval.reason.split("task=", 1)[1]
         task_id = part.split(";", 1)[0].strip()

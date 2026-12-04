@@ -19,6 +19,7 @@ from ai_company.services.cost_governor import (
     BudgetWindowWait,
     budget_window_wait,
     count_active_workers,
+    pending_limit_raise,
 )
 from ai_company.services.progress import emit as progress
 from ai_company.services.scheduler import SchedulerResult, run_once
@@ -893,6 +894,16 @@ def run_autonomous(
             result.project_status = project.status
             result.summaries.append(human_summary(session, project_id=project_id))
             progress("自動実行" + CURSOR_ENV_STOP_MESSAGES[env_failure])
+            break
+
+        if pending_limit_raise(session, project_id) is not None:
+            result.stopped_reason = "run_limit"
+            result.project_status = project.status
+            result.summaries.append(human_summary(session, project_id=project_id))
+            progress(
+                "自動実行停止  理由=暴走止め（この案件の起動回数の上限）。"
+                "社長の承認で上限を引き上げて再開できます"
+            )
             break
 
         wait = _time_window_stall(session, sched, cfg)

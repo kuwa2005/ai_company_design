@@ -68,6 +68,8 @@ def parse_approval_choice(text: str) -> ApprovalChoice | None:
 
 def describe_approval_prompt(approval: Approval, *, task: Task | None = None) -> str:
     """What this approval is asking the human to decide."""
+    if approval.action == "project.raise_run_limit":
+        return _describe_limit_raise(approval)
     explanation = _explain_block_reason(approval.reason)
     task_id = _task_id_from_reason(approval.reason)
     title = task.title if task else ""
@@ -94,6 +96,27 @@ def describe_approval_prompt(approval: Approval, *, task: Task | None = None) ->
         ]
     )
     return "\n".join(lines)
+
+
+def _describe_limit_raise(approval: Approval) -> str:
+    from ai_company.config import load_config
+
+    lim = load_config().budget.budget.project
+    step = lim.raise_step if lim.raise_step > 0 else lim.max_worker_runs
+    content = (approval.reason or "").split(";", 1)[0]
+    return "\n".join(
+        [
+            f"【承認確認】 {approval.id}",
+            "種別: 暴走止め（案件ごとの起動回数の上限）",
+            f"内容: {content}",
+            "差し戻しや点検が想定より多く回っています。止めたまま状況を確認することもできます。",
+            f"質問: 上限を {step} 回引き上げて続けますか？",
+            "",
+            "  1) はい          … 上限を引き上げて、止めていた作業を再開します",
+            "  2) いいえ        … 止めたままにします（ai-company 状況 で中身を確認できます）",
+            "  3) 再度検討せよ  … 止めたままにします",
+        ]
+    )
 
 
 def resolve_approval_choice(
@@ -124,7 +147,7 @@ def resolve_approval_choice(
         note=resolution_note,
         resolved_by=resolved_by,
     )
-    if choice == ApprovalChoice.NO:
+    if choice == ApprovalChoice.NO and row.action != "project.raise_run_limit":
         task_id = _task_id_from_reason(row.reason)
         task = session.get(Task, task_id) if task_id else None
         if task is not None:
@@ -137,6 +160,8 @@ def choice_result_message(choice: ApprovalChoice, approval: Approval) -> str:
     from rich.markup import escape
 
     aid = escape(str(approval.id))
+    if choice == ApprovalChoice.YES and approval.action == "project.raise_run_limit":
+        return f"[green]承認[/green] {aid} → 上限を引き上げました（作業を再開できます）"
     if choice == ApprovalChoice.YES:
         return f"[green]承認[/green] {aid} → 続行 OK（タスクを再キューしました）"
     if choice == ApprovalChoice.NO:
