@@ -1458,6 +1458,20 @@ def timeline_cmd(
             console.print(f"  {line}", markup=False)
 
 
+def catalog_cmd(
+    keyword: str = typer.Argument("", help="キーワード（案件名・依頼文。省略で新しい順）"),
+    limit: int = typer.Option(10, "--limit", help="表示する件数"),
+) -> None:
+    """成果物の台帳（これまでに作ったもの・場所・行き先・評価）。何も起動しません."""
+    from ai_company.services.catalog import catalog_lines
+
+    with session_scope() as session:
+        for line in catalog_lines(session, keyword, limit=max(1, limit)):
+            console.print(line, markup=False)
+
+
+for _name in ("台帳", "catalog"):
+    app.command(_name)(catalog_cmd)
 for _name in ("経緯", "timeline"):
     app.command(_name)(timeline_cmd)
 for _name in ("決まり", "rules"):

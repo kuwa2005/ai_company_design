@@ -35,9 +35,11 @@ _SECONDARY: dict[str, str] = {
     "priority": "優先度",
     "deadline": "納期",
     "timeline": "経緯",
+    "catalog": "成果物の台帳",
     "switch": "切り替え",
 }
 _RESUME_ALL_WORDS: tuple[str, ...] = ("全部", "全案件を進", "まとめて", "すべて進", "resume all")
+_CATALOG_WORDS: tuple[str, ...] = ("台帳", "成果物一覧", "作ったもの", "catalog")
 _TIMELINE_WORDS: tuple[str, ...] = ("経緯", "これまで", "いきさつ", "履歴を", "timeline")
 _DEADLINE_WORDS: tuple[str, ...] = ("納期", "期限", "締め切り", "締切", "deadline")
 _PRIORITY_WORDS: tuple[str, ...] = ("優先", "至急", "後回し", "priority")
@@ -193,6 +195,7 @@ class SecretaryConsole:
             menu.add("history", "過去の組織と教訓を見る")
         if st.project_id:
             menu.add("performance", "会社の業績を見る（直近 30 日）")
+            menu.add("catalog", "成果物の台帳（これまでに作ったもの）を見る")
         menu.add("rules", "会社の決まりを見る・決める")
         if len(st.active_projects) > 1:
             menu.add("switch", f"案件を切り替える（進行中 {len(st.active_projects)} 件）")
@@ -323,6 +326,7 @@ class SecretaryConsole:
                 (_STATUS_WORDS, "status"),
                 (_RULES_WORDS, "rules"),
                 (_PERFORMANCE_WORDS, "performance"),
+                (_CATALOG_WORDS, "catalog"),
                 (_TIMELINE_WORDS, "timeline"),
                 (_DEADLINE_WORDS, "deadline"),
                 (_PRIORITY_WORDS, "priority"),
@@ -372,6 +376,8 @@ class SecretaryConsole:
             self.say(f"秘書: {lines[0]}です。")
             for line in lines[1:]:
                 self.say(line)
+        elif action == "catalog":
+            self._catalog()
         elif action == "timeline":
             self._timeline(st)
         elif action == "deadline":
@@ -689,6 +695,17 @@ class SecretaryConsole:
                 self.say(f"秘書: 決まり #{gone.number} を外しました。")
         except ValueError as exc:
             self.say(f"秘書: {exc}")
+
+    def _catalog(self) -> None:
+        from ai_company.db import session_scope
+        from ai_company.services.catalog import catalog_lines
+
+        keyword = self.ask("秘書: 探したいものの言葉は？（空のまま Enter で新しい順） ").strip()
+        with session_scope() as session:
+            lines = catalog_lines(session, keyword, limit=10)
+        self.say("秘書: 成果物の台帳です。")
+        for line in lines:
+            self.say(f"  {line}")
 
     def _recap(self, st: _State) -> None:
         """しばらく動いていない案件に戻るとき、直近の経緯を短く添える."""

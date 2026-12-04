@@ -268,6 +268,33 @@ def _order_answer(session: Session) -> list[str]:
     return out
 
 
+_CATALOG_ASK = (
+    "どこにある", "どこだっけ", "どこに置", "前に作った", "以前作った", "台帳", "成果物一覧",
+)
+_CATALOG_NOISE = (
+    "どこにある", "どこだっけ", "どこに置いた", "どこに置", "前に作った", "以前作った",
+    "台帳", "成果物一覧", "どこ", "の", "は", "って", "？", "?", "。", "、",
+)
+
+
+def _catalog_answer(session: Session, question: str) -> list[str]:
+    """「前に作った勤怠のツールどこ？」→ 問いの言葉で台帳を探す（無ければ新しい順）."""
+    from ai_company.services.catalog import search_catalog
+
+    key = question
+    for noise in _CATALOG_NOISE:
+        key = key.replace(noise, " ")
+    key = " ".join(key.split())
+    entries = search_catalog(session, key, limit=3) if key else []
+    head = "これに当たりそうです。" if entries else "これまでに作ったもの（新しい順）です。"
+    if not entries:
+        entries = search_catalog(session, "", limit=5)
+    out = [head]
+    for e in entries:
+        out += e.lines()
+    return out if len(out) > 1 else ["まだ案件がありません"]
+
+
 def _performance_answer(session: Session) -> list[str]:
     from ai_company.services.performance import build_performance
 
@@ -305,6 +332,8 @@ def answer(session: Session, question: str, *, project_id: str | None = None) ->
     from ai_company.services.status_report import human_summary
 
     q = question.strip().lower()
+    if any(w in q for w in _CATALOG_ASK):
+        return "\n".join(_catalog_answer(session, question.strip()))
     for words, company_fn in _COMPANY_INTENTS:
         if any(w in q for w in words):
             return "\n".join(company_fn(session))
