@@ -50,6 +50,7 @@
       "risk_level": "low"
     }
   ],
+  "closure_checks": ["still_needed", "usability", "quality"],
   "open_questions": [{"question": "社長に確認したいこと", "decider": "president"}],
   "confidence": 0.8
 }
@@ -62,6 +63,12 @@
 - `permissions` は、コンテキストの「Permission ceiling」にある権限だけ。資料を書く担当は `code.read`・`code.edit`・`code.commit` が基本。上限外の権限を書いた役割は採用されない
 - `workflow` の `role` は、あなたが設計した役割の id。`depends_on` は前提となる作業の `key`
 - `deliverables` はリポジトリ内の相対パス（`..` や絶対パスは不可）
+- `closure_checks` は、作業がすべて終わった後、出荷前に回す点検（この案件の「完了」の定義）。次から依頼に必要なものだけ選ぶ:
+  `still_needed`（残件は本当に無いか）/ `project_health`（計画の健全性）/ `product_fit`（依頼の目的に合っているか）/
+  `usability`（使い勝手・読みやすさ）/ `customer_success`（導入・定着）/ `it_operations`（運用・権限）/
+  `compliance`（法務・個人情報）/ `test_audit`（テスト・検証の甘さ）/ `quality`（品質）/ `sales`（営業資料）/ `maintenance`（保守資料）
+  - `still_needed` と `quality` は常に行われる（外せない）。省略すると全観点を回す
+  - 例: 研修資料なら `["still_needed", "product_fit", "usability", "quality"]`、社内向け Web アプリなら営業・保守を外す
 
 ルール:
 - あなたは**読み取り専用**です。ファイルの作成・変更、コマンド実行による変更はしないこと

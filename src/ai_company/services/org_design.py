@@ -56,6 +56,37 @@ ORG_DESIGN_KIND = TaskKind.ORG_DESIGN.value
 ORG_DESIGN_PRIORITY = 99  # 何よりも先に組織を決める
 STANDING_DEPARTMENTS = ("secretariat", "quality_assurance")
 DOCUMENT_TYPES = frozenset({"document", "research"})
+
+# 完了前の点検（自問ループ）で組織設計が選べる観点。キーは closure_loops の段階名。
+CLOSURE_CHECK_ALIASES = {
+    "completeness": "still_needed",
+    "still_needed": "still_needed",
+    "project_health": "project_health",
+    "product_fit": "product_fit",
+    "usability": "usability",
+    "customer_success": "customer_success",
+    "it_operations": "it_operations",
+    "compliance": "compliance",
+    "test_audit": "test_audit",
+    "quality": "quality",
+    "sales": "sales",
+    "maintenance": "maintenance",
+}
+CLOSURE_CHECK_JA = {
+    "still_needed": "残件は本当に無いか",
+    "project_health": "計画の健全性",
+    "product_fit": "依頼の目的への適合",
+    "usability": "使い勝手・読みやすさ",
+    "customer_success": "導入・定着",
+    "it_operations": "運用・権限",
+    "compliance": "法務・コンプライアンス",
+    "test_audit": "テスト・検証の監査",
+    "quality": "品質（品質保証部）",
+    "sales": "営業資料",
+    "maintenance": "保守資料",
+}
+# 「本当にもう無いか」と品質保証部の品質レビューは、組織設計で外せない
+MANDATORY_CLOSURE_CHECKS = ("still_needed", "quality")
 _RISKS = frozenset({"low", "medium", "high"})
 _STALLED = {TaskStatus.BLOCKED, TaskStatus.FAILED, TaskStatus.DEFERRED_BUDGET}
 _WAITING = {TaskStatus.READY, TaskStatus.WAITING, TaskStatus.BACKLOG}
@@ -84,6 +115,8 @@ class OrgDecision:
     departments: list[DepartmentSpec] = field(default_factory=list)
     workflow: list[WorkItem] = field(default_factory=list)
     rejected: list[str] = field(default_factory=list)  # 見送り（議事録・監査に残す）
+    # 完了前の点検の観点（None = 指定なし → 設定どおり全観点）
+    closure_checks: list[str] | None = None
     open_questions: list[dict[str, str]] = field(default_factory=list)
     fatal: str | None = None
 
@@ -376,7 +409,25 @@ def validate_org_plan(
             else:
                 decision.rejected.append(f"担当する作業が無い部を見送り（{dept.name_ja}）")
         decision.departments = kept
+    decision.closure_checks = _validate_closure_checks(plan.get("closure_checks"), decision)
     return decision
+
+
+def _validate_closure_checks(raw: Any, decision: OrgDecision) -> list[str] | None:
+    if not raw:
+        return None
+    picked: list[str] = []
+    for item in raw:
+        key = CLOSURE_CHECK_ALIASES.get(str(item).strip().lower())
+        if key is None:
+            decision.rejected.append(f"不明な完了前点検を見送り（{_clean(item, 32)}）")
+            continue
+        if key not in picked:
+            picked.append(key)
+    for key in MANDATORY_CLOSURE_CHECKS:
+        if key not in picked:
+            picked.append(key)
+    return picked
 
 
 def _validate_workflow(
@@ -554,6 +605,7 @@ def _stand_up(
             "org_summary": decision.summary,
             "org_open_questions": redact_obj(decision.open_questions),
             "org_rejected": [_clean(r, 200) for r in decision.rejected][:30],
+            "closure_checks": decision.closure_checks,
             "filed": [t.id for t in filed.values()],
         }
     )
@@ -695,6 +747,67 @@ def org_open_questions(session: Session, project_id: str) -> list[str]:
     return out
 
 
+def _applied_design(session: Session, project_id: str) -> dict[str, Any] | None:
+    for task in _org_tasks(session, project_id):
+        data = _constraints(task)
+        if data.get("org_applied"):
+            return data
+    return None
+
+
+def project_closure_checks(session: Session, project_id: str) -> list[str] | None:
+    """完了前点検の観点（組織設計が決めたもの）。None なら指定なし."""
+    data = _applied_design(session, project_id)
+    if not data:
+        return None
+    checks = data.get("closure_checks")
+    if not isinstance(checks, list) or not checks:
+        return None
+    return [str(c) for c in checks]
+
+
+def project_deliverables(session: Session, project_id: str) -> list[str]:
+    """組織設計のワークフローが作る成果物（自問ループが照合する一覧）."""
+    data = _applied_design(session, project_id)
+    if not data:
+        return []
+    out: list[str] = []
+    for tid in data.get("filed") or []:
+        work = session.get(_task_model(), tid)
+        if work is None:
+            continue
+        for path in _constraints(work).get("deliverables") or []:
+            if path not in out:
+                out.append(str(path))
+    return out
+
+
+def project_default_worker_role(session: Session, project_id: str) -> str | None:
+    """立ち上げた組織で最も多くの作業を持つ担当（自問の残件の受け手）."""
+    data = _applied_design(session, project_id)
+    if not data:
+        return None
+    counts: dict[str, int] = {}
+    for tid in data.get("filed") or []:
+        work = session.get(_task_model(), tid)
+        if work is not None:
+            counts[work.role_required] = counts.get(work.role_required, 0) + 1
+    if not counts:
+        return None
+    return max(counts, key=lambda r: (counts[r], r))
+
+
+def project_org_summary(session: Session, project_id: str) -> str:
+    data = _applied_design(session, project_id)
+    return str((data or {}).get("org_summary") or "")
+
+
+def _task_model() -> Any:
+    from ai_company.db.models import Task
+
+    return Task
+
+
 def project_deliverable_type(session: Session, project_id: str) -> str:
     for task in _org_tasks(session, project_id):
         dtype = _constraints(task).get("deliverable_type")
@@ -750,6 +863,11 @@ def _write_minutes(
         for t in filed:
             who = _md_inline(role_ja(t.role_required))
             lines.append(f"- {t.id} 「{_md_inline(t.title)}」 担当={who}")
+        lines += ["", "## 完了の定義（出荷前の点検）", ""]
+        if decision.closure_checks:
+            lines += [f"- {CLOSURE_CHECK_JA.get(c, c)}" for c in decision.closure_checks]
+        else:
+            lines.append("- 指定なし（全観点で点検）")
         if decision.open_questions:
             lines += ["", "## 確認事項", ""]
             for q in decision.open_questions:

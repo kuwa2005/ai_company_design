@@ -87,6 +87,21 @@ _OPEN = {
 }
 
 
+def _active_phases(
+    session: Session, project_id: str, cfg: AppConfig
+) -> list[tuple[str, str, str]]:
+    """この案件で回す点検。設定の skip に加え、組織設計が観点を選んでいればそれだけ."""
+    from ai_company.services.org_design import project_closure_checks
+
+    skip = set(cfg.closure_loops.skip_phases or [])
+    chosen = project_closure_checks(session, project_id)
+    return [
+        (k, str(kind), role)
+        for k, kind, role in _PHASE_ORDER
+        if k not in skip and (chosen is None or k in chosen)
+    ]
+
+
 def is_closure_task(task: Task) -> bool:
     return task.kind in CLOSURE_KINDS
 
@@ -264,6 +279,74 @@ def _phase_objectives(phase_key: str, goal: str, round_n: int) -> tuple[str, str
     return title, objective, acceptance
 
 
+# 資料・調査の案件では、ソフトウェア前提の観点（画面・API・ログイン等）を読み替える
+_DOCUMENT_LENS = {
+    "still_needed": "成果物一覧と依頼を照合し、欠けている章・資料・根拠・図表は無いか",
+    "usability": "読み手が迷わず使えるか（構成・見出し・用語・手順の分かりやすさ・分量）",
+    "test_audit": "検証が甘くないか（合格条件が具体的か・事実確認や出典の確認が足りているか）",
+    "quality": "正確性・一貫性・誤字脱字・出典・機密情報の混入が無いか",
+    "it_operations": "資料の保管・更新・配布の手順は足りるか",
+}
+
+
+def _org_context(session: Session, project_id: str, phase_key: str) -> str:
+    """組織設計で立ち上げた案件なら、その成果物と組織の要約を点検の前提に添える."""
+    from ai_company.services.org_design import (
+        DOCUMENT_TYPES,
+        project_deliverable_type,
+        project_deliverables,
+        project_org_summary,
+    )
+
+    dtype = project_deliverable_type(session, project_id)
+    if not dtype:
+        return ""
+    lines = ["", "", "この案件のために立ち上げた組織の前提:"]
+    lines.append(f"- 成果物の種類: {dtype}")
+    summary = single_line(redact_text(project_org_summary(session, project_id)))[:400]
+    if summary:
+        lines.append(f"- 組織設計の要約: {summary}")
+    files = project_deliverables(session, project_id)[:20]
+    if files:
+        lines.append("- 予定の成果物: " + ", ".join(files))
+    if dtype in DOCUMENT_TYPES:
+        lens = _DOCUMENT_LENS.get(phase_key)
+        lines.append(
+            "- これは資料・調査の案件です。画面・API・ログインなどソフトウェア前提の観点は"
+            "当てはまらなければ無視し、成果物そのものを点検せよ。"
+        )
+        if lens:
+            lines.append(f"- この点検の観点: {lens}")
+    lines.append(
+        "- 残件の role_required は、この組織の担当 id（予定の成果物を作った担当）を使ってよい。"
+    )
+    return "\n".join(lines)
+
+
+def _gap_role(session: Session, task: Task, requested: str) -> tuple[str, dict[str, Any]]:
+    """残件の担当と、引き継ぐ制約（資料案件なら資料レビューを付けるため）."""
+    from ai_company import dynamic_registry
+    from ai_company.services.org_design import (
+        project_default_worker_role,
+        project_deliverable_type,
+    )
+
+    dtype = project_deliverable_type(session, task.project_id)
+    extra: dict[str, Any] = {"deliverable_type": dtype, "gap_fix": True} if dtype else {}
+    if requested in GAP_FIX_ROLES:
+        return requested, extra
+    dyn = dynamic_registry.get_role(requested)
+    if (
+        dyn is not None
+        and dyn.project_id == task.project_id
+        and dyn.layer != "manager"
+        and not dyn.dissolved
+    ):
+        return requested, extra
+    default = project_default_worker_role(session, task.project_id)
+    return default or "coding_worker", extra
+
+
 def all_implementation_done(session: Session, project_id: str) -> bool:
     impl = list(
         session.scalars(
@@ -286,8 +369,7 @@ def closure_loops_finished(
         return True
     if _open_closure_tasks(session, project_id):
         return False
-    skip = set(cfg.closure_loops.skip_phases or [])
-    active = [(k, kind, role) for k, kind, role in _PHASE_ORDER if k not in skip]
+    active = _active_phases(session, project_id, cfg)
     if not active:
         return True
     last_key, last_kind, _ = active[-1]
@@ -369,9 +451,7 @@ def maybe_spawn_closure_loop(
     project = session.get(Project, project_id)
     goal = project.goal if project else project_id
 
-    for phase_key, kind, role in _PHASE_ORDER:
-        if phase_key in set(cfg.closure_loops.skip_phases or []):
-            continue
+    for phase_key, kind, role in _active_phases(session, project_id, cfg):
         phase = _phase_cfg(cfg, phase_key)
         tasks = _tasks_of_kind(session, project_id, kind)
         if not _phase_advanced(tasks, phase):
@@ -411,6 +491,7 @@ def _spawn_round(
         config=config,
     )
     title, objective, acceptance = _phase_objectives(phase_key, goal, round_n)
+    objective += _org_context(session, project_id, phase_key)
     task = create_task(
         session,
         title=title,
@@ -494,7 +575,7 @@ def apply_closure_result(
             if not title:
                 continue
             requested = single_line(item.get("role_required") or "coding_worker")
-            role = requested if requested in GAP_FIX_ROLES else "coding_worker"
+            role, inherited = _gap_role(session, task, requested)
             if role != requested:
                 coerced.append(redact_text(requested)[:64])
             risk = single_line(item.get("risk_level") or "medium").lower()
@@ -520,6 +601,8 @@ def apply_closure_result(
                 estimated_cost=0.0,
                 config=cfg,
             )
+            if inherited:
+                _set_constraints(child, inherited)
             created.append(child.id)
         progress(f"自問ループ 残件あり  {task.title} → 新規実装 {len(created)} 件")
     else:

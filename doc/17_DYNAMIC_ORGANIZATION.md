@@ -84,7 +84,7 @@
       "risk_level": "low"
     }
   ],
-  "closure_checks": ["completeness", "quality", "usability"],
+  "closure_checks": ["still_needed", "product_fit", "usability", "quality"],
   "open_questions": [{"question": "受講者数と1回の時間は？", "decider": "president"}],
   "confidence": 0.8
 }
@@ -147,7 +147,7 @@ mock での動作は従来どおりで、既存のテストはそのまま通る
 | 段階 | 内容 |
 |---|---|
 | A（0.2.0 で実装） | org_design タスク・OrgPlan・秘書検証・DB 保存・権限の上限・動的役割の参照（権限／指示文／名前／上申）・ワークフロー起票・フォールバック・解散と記録・成果物の種類に応じた受け入れ条件 |
-| B | 自問ループを案件の組織に合わせる（存在しない部の点検はしない）、品質保証部の課の可変化 |
+| B（一部 0.3.1 で実装） | 自問ループを案件の組織に合わせる（`closure_checks` = 完了の定義。資料案件は成果物を基準に点検し、残件は案件の担当へ）。未実装: 品質保証部の課の可変化（`qa_sections`） |
 | C | 実績記録からの組織設計の改善、Web UI での組織図表示 |
 
 ## 10. 実装メモ（段階 A）
@@ -161,7 +161,18 @@ mock での動作は従来どおりで、既存のテストはそのまま通る
 | 指示文 | `prompts/org_designer.md`（組織設計）、`prompts/dynamic_role.md`（立ち上げた担当の共通ルール）、`prompts/document_reviewer.md`（資料レビュー） |
 | 資料の検証 | `deliverable_type` が document / research の作業は品質保証部の資料レビュー（`document`）、mixed はコードの検証に資料レビューを追加 |
 | 差し戻し | 判定で REJECT された作業の修正は、同じ動的な担当が行う（成果物の条件も引き継ぐ） |
-| 表示 | `ai-company org --project <案件ID>`、議事録 `<data>/meetings/<案件ID>_org_design.md`、リリース候補の「組織」節 |
+| 表示 | `ai-company org --project <案件ID>`、議事録 `projects/<案件>/minutes/<案件ID>_org_design.md`、リリース候補の「組織」節 |
 
-未対応（段階 B 以降）: 自問ループを案件の組織に合わせる（今は固定の点検が全部回る）、品質保証部の課の可変化、
+### 完了の定義（closure_checks・0.3.1〜）
+
+- 組織設計は、作業が終わった後に出荷前に回す点検の観点を選ぶ（`still_needed` / `product_fit` / `usability` / `quality` など
+  `closure_loops` の段階名。`completeness` は `still_needed` の別名）。
+- `still_needed`（残件は本当に無いか）と `quality`（品質保証部）は外せない。秘書が必ず加える。不明な観点は見送り（議事録に残す）。
+- 指定なしなら従来どおり全観点。順番は会社の固定順（組織設計は順番を変えられない）。設定の `closure_loops.skip_phases` は引き続き効く。
+- 点検の指示には、組織設計の要約・予定の成果物・成果物の種類が添えられる。資料・調査の案件ではソフトウェア前提の観点を読み替える。
+- 点検で見つかった残件は、案件の担当（部長以外・解散前・同じ案件）に割り当てる。それ以外の指名は、その案件で最も多くの作業を持つ担当へ。
+  残件にも成果物の種類を引き継ぐので、資料案件の残件は資料レビューで検証される。
+- 議事録に「完了の定義（出荷前の点検）」の節が入る。
+
+未対応（段階 B 以降）: 品質保証部の課の可変化（`qa_sections`）、
 解散後に社長の回答で案件が再開したときの動的な役割の扱い（解散済みの役割は権限なしになる）。

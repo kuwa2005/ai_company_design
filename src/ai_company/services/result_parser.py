@@ -590,6 +590,7 @@ ORG_PLAN_LIMITS = {
     "deliverables": 5,
     "depends_on": 8,
     "open_questions": 3,
+    "closure_checks": 12,
 }
 _ORG_STATUSES = frozenset({"completed", "template"})
 ORG_DELIVERABLE_TYPES = frozenset({"software", "document", "research", "mixed", "other"})
@@ -747,11 +748,16 @@ def parse_org_design_result(stdout: str) -> ParsedResult:
         if isinstance(q, dict) and isinstance(q.get("question"), str) and q["question"].strip():
             decider = "president" if q.get("decider") == "president" else "specialist"
             questions.append({"question": q["question"][:200], "decider": decider})
+    # 完了前の点検（自問ループ）の観点。不正な形は「指定なし」扱い（不採用にはしない）
+    checks = _str_list(data.get("closure_checks"), max_items=lim["closure_checks"], max_len=32)
+    if checks is None:
+        notes.append("closure_checks_ignored")
     return ParsedResult(
         ok=True,
         result={
             "status": "completed",
             "deliverable_type": dtype,
+            "closure_checks": checks,
             "summary": str(data.get("summary") or "")[: lim["summary"]],
             "departments": departments,
             "workflow": workflow,
