@@ -214,6 +214,12 @@ def _project_complete(session: Session, project_id: str) -> bool:
     return not decisions_pending(session, project_id)
 
 
+def _midpoint_hold(session: Session, project_id: str, cfg: AppConfig) -> bool:
+    from ai_company.services.midpoint import midpoint_hold
+
+    return midpoint_hold(session, project_id, cfg)
+
+
 def _awaiting_decision(session: Session, project_id: str | None) -> bool:
     """Nothing left to run; only the president's answers hold the release."""
     if not project_id:
@@ -656,6 +662,11 @@ def continue_until_gate(
     for cycle in range(1, max_cycles + 1):
         result.cycles = cycle
 
+        if project_id and _midpoint_hold(session, project_id, cfg):
+            result.stopped_reason = "awaiting_decision"
+            progress("継続実行停止  理由=中間報告（社長に途中の成果物の確認をお願いしています）")
+            break
+
         if _pending_approvals(session) > 0 or (
             project_id and _has_blocking_exception(session, project_id)
         ) or (
@@ -877,6 +888,11 @@ def run_autonomous(
         recover_orphaned_blocked_to_manager(
             session, project_id=project_id, config=cfg
         )
+        if _midpoint_hold(session, project_id, cfg):
+            result.project_status = project.status
+            result.stopped_reason = "awaiting_decision"
+            progress("自動実行停止  理由=中間報告（社長に途中の成果物の確認をお願いしています）")
+            break
         if _project_complete(session, project_id):
             project.status = ProjectStatus.DONE
             session.flush()

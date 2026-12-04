@@ -35,6 +35,7 @@ _SECONDARY: dict[str, str] = {
     "priority": "優先度",
     "deadline": "納期",
     "budget": "予算",
+    "midpoint": "中間報告",
     "timeline": "経緯",
     "catalog": "成果物の台帳",
     "switch": "切り替え",
@@ -42,6 +43,7 @@ _SECONDARY: dict[str, str] = {
 _RESUME_ALL_WORDS: tuple[str, ...] = ("全部", "全案件を進", "まとめて", "すべて進", "resume all")
 _CATALOG_WORDS: tuple[str, ...] = ("台帳", "成果物一覧", "作ったもの", "catalog")
 _TIMELINE_WORDS: tuple[str, ...] = ("経緯", "これまで", "いきさつ", "履歴を", "timeline")
+_MIDPOINT_WORDS: tuple[str, ...] = ("中間報告", "中間確認", "途中で見", "midpoint")
 _BUDGET_WORDS: tuple[str, ...] = ("予算", "上限", "budget")
 _DEADLINE_WORDS: tuple[str, ...] = ("納期", "期限", "締め切り", "締切", "deadline")
 _PRIORITY_WORDS: tuple[str, ...] = ("優先", "至急", "後回し", "priority")
@@ -223,6 +225,7 @@ class SecretaryConsole:
         if active:
             menu.add("deadline", "この案件の納期を決める")
             menu.add("budget", "この案件の予算（Worker 起動回数の上限）を決める")
+            menu.add("midpoint", "中間報告（作業の半分で途中の成果物を見る）を切り替える")
         # 日々の用件（進める・答える・受け取る）以外が多いときは「その他」にまとめる
         secondary = [item for item in menu.items if item[0] in _SECONDARY]
         if len(secondary) > 2:
@@ -351,6 +354,7 @@ class SecretaryConsole:
                 (_PERFORMANCE_WORDS, "performance"),
                 (_CATALOG_WORDS, "catalog"),
                 (_TIMELINE_WORDS, "timeline"),
+                (_MIDPOINT_WORDS, "midpoint"),
                 (_BUDGET_WORDS, "budget"),
                 (_DEADLINE_WORDS, "deadline"),
                 (_PRIORITY_WORDS, "priority"),
@@ -408,6 +412,8 @@ class SecretaryConsole:
             self._catalog()
         elif action == "timeline":
             self._timeline(st)
+        elif action == "midpoint":
+            self._midpoint(st)
         elif action == "budget":
             self._budget(st)
         elif action == "deadline":
@@ -793,6 +799,28 @@ class SecretaryConsole:
         self.say(f"秘書: 「{_short(st.project_name)}」の経緯です。")
         for line in lines:
             self.say(f"  {line}")
+
+    def _midpoint(self, st: _State) -> None:
+        from ai_company.db import session_scope
+        from ai_company.services.midpoint import midpoint_enabled, set_midpoint
+
+        if st.project_id is None or st.project_status != "ACTIVE":
+            self.say("秘書: 中間報告を設定できる進行中の案件がありません。")
+            return
+        with session_scope() as session:
+            now = midpoint_enabled(session, st.project_id)
+        self.say(
+            f"秘書: 「{_short(st.project_name)}」の中間報告はいま"
+            f"「{'あり' if now else 'なし'}」です。"
+            "ありにすると、作業の半分が検証を通ったところで途中の成果物をお見せし、"
+            "お返事をいただくまで新しい作業を始めません。"
+        )
+        if not self.confirm(f"秘書: 「{'なし' if now else 'あり'}」に切り替えますか？"):
+            self.say("秘書: そのままにします。")
+            return
+        with session_scope() as session:
+            set_midpoint(session, st.project_id, not now)
+        self.say(f"秘書: 中間報告を「{'なし' if now else 'あり'}」にしました。")
 
     def _budget(self, st: _State) -> None:
         from ai_company.config import load_config

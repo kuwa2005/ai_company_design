@@ -217,6 +217,8 @@ class ProjectsConfig(BaseModel):
     git_init: bool = True
     # 棚卸し: 進行中のままこの日数動いていない案件を、秘書が「続けるか閉じるか」聞く（0 で無効）
     stale_days: int = 7
+    # 中間報告: 作業の半分が検証を通ったら、社長に途中の成果物を見てもらうまで新しい作業を止める
+    midpoint_review: bool = False
 
 
 class SettingsConfig(BaseModel):

@@ -132,4 +132,5 @@ executive_meeting:
 projects:
   per_project_workspace: true   # 担当 Worker の作業場所を案件フォルダの work/ にする
   git_init: true                # work/ を git リポジトリにする（変更の証跡と履歴）
+  midpoint_review: false        # 中間報告: 作業の半分で社長に途中の成果物を見てもらう（案件ごとに切り替え可）
   stale_days: 7                 # 棚卸し: 進行中のままこの日数動いていない案件を、続けるか閉じるか聞く（0 で無効）

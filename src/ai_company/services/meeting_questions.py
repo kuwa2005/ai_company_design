@@ -75,6 +75,10 @@ def _all_meeting_questions(session: Session, project_id: str) -> list[str]:
     from ai_company.services.org_design import org_open_questions
 
     found.extend(org_open_questions(session, project_id))
+    # 中間報告（作業の半分で社長に途中の成果物を見てもらう。最後に足す）
+    from ai_company.services.midpoint import midpoint_questions
+
+    found.extend(midpoint_questions(session, project_id))
 
     out: list[str] = []
     for q in found:

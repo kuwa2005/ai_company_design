@@ -1554,6 +1554,35 @@ def budget_cap_cmd(
         )
 
 
+def midpoint_cmd(
+    switch: str = typer.Argument(..., help="on（あり）/ off（なし）。あり・なし でも可"),
+    project: str | None = typer.Option(None, "--project", help="案件 ID（省略時は最新の進行中）"),
+) -> None:
+    """中間報告: 作業の半分が検証を通ったら、途中の成果物を社長が見るまで新しい作業を止める."""
+    from ai_company.secretary_console import latest_active_project
+    from ai_company.services.midpoint import set_midpoint
+
+    value = switch.strip().lower()
+    if value not in ("on", "off", "あり", "なし", "する", "しない"):
+        console.print("on / off（あり / なし）で指定してください", markup=False)
+        raise typer.Exit(code=2)
+    enabled = value in ("on", "あり", "する")
+    pid = project or latest_active_project()
+    if not pid:
+        console.print("進行中の案件がありません", markup=False)
+        raise typer.Exit(code=2)
+    with session_scope() as session:
+        try:
+            set_midpoint(session, pid, enabled)
+        except ValueError as exc:
+            console.print(str(exc), markup=False)
+            raise typer.Exit(code=2) from None
+    state = "あり（作業の半分で途中の成果物をお見せします）" if enabled else "なし"
+    console.print(f"案件 {pid} の中間報告を{state}にしました", markup=False)
+
+
+for _name in ("中間報告", "midpoint"):
+    app.command(_name)(midpoint_cmd)
 for _name in ("予算", "cap"):
     app.command(_name)(budget_cap_cmd)
 for _name in ("使い方", "guide"):
