@@ -1370,10 +1370,23 @@ def close_cmd(
 def directive_cmd(
     text: str = typer.Argument(..., help="社長の追加指示（追加・変更・手直し）"),
     project: str | None = typer.Option(None, "--project", help="案件 ID（省略時は最新の案件）"),
+    as_directive: bool = typer.Option(
+        False, "--as-directive", help="「やり直し」などの短い言葉でも手直し指示として出す"
+    ),
 ) -> None:
     """進行中・完了済みの案件に指示を足す。担当者に作業を 1 件割り当て、検証を通す."""
     from ai_company.db.models import Project
+    from ai_company.services.archive import looks_like_redo
     from ai_company.services.directives import add_directive
+
+    if looks_like_redo(text) and not as_directive:
+        console.print(
+            f"「{text}」は案件そのもののやり直しのことですか？ 指示としては出していません。\n"
+            "  案件をやり直す（閉じてアーカイブし、最初から受け直す）: ai-company やり直し\n"
+            "  いまの成果物への手直し指示として出す: 内容を具体的に書くか --as-directive",
+            markup=False,
+        )
+        raise typer.Exit(code=2)
 
     with session_scope() as session:
         proj = (
@@ -1690,7 +1703,7 @@ def redo_cmd(
     """案件をやり直す: いまの案件を閉じてアーカイブし、同じ（直した）依頼で最初から受け直す."""
     from ai_company.db.models import Project
     from ai_company.secretary_console import run_request
-    from ai_company.services.archive import prepare_redo, record_redo, redo_goal
+    from ai_company.services.archive import prepare_redo, redo_goal, set_pending_redo
 
     if runner not in ("cursor", "mock"):
         console.print("--runner は cursor か mock です", markup=False)
@@ -1715,10 +1728,12 @@ def redo_cmd(
         except ValueError as exc:
             console.print(str(exc), markup=False)
             raise typer.Exit(code=2) from None
-    new_id = run_request(text, runner=runner)
+    set_pending_redo(old_id)
+    try:
+        new_id = run_request(text, runner=runner)
+    finally:
+        set_pending_redo(None)
     if new_id and new_id != old_id:
-        with session_scope() as session:
-            record_redo(session, old_id, new_id)
         console.print(f"やり直しの案件 {new_id} を始めました（元の案件はアーカイブにあります）",
                       markup=False)
 

@@ -489,6 +489,9 @@ def run_once(
                 else ""
             )
         )
+        # 実 Cursor は 1 件に数十分かかる。起動前と終了後に確定（コミット）して、
+        # 別の画面（状況・経緯・回答）から見えるようにし、Ctrl+C でも済んだ作業を失わない
+        session.commit()
         execution = dispatch_worker(
             session,
             task=task,
@@ -498,6 +501,7 @@ def run_once(
             config=cfg,
             timeout_seconds=timeout_seconds,
         )
+        session.commit()
         session.refresh(task)
         outcome = "成功" if execution.success else "失敗"
         extra = ""

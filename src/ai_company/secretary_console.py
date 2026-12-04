@@ -584,8 +584,16 @@ class SecretaryConsole:
                 )
         elif raw in ("2", "手直し", "指示"):
             self._directive("", st)
+        elif raw and self._looks_like_redo(raw):
+            self._redo(st)
         else:
             self.say("秘書: では、あとでお聞きします。")
+
+    @staticmethod
+    def _looks_like_redo(text: str) -> bool:
+        from ai_company.services.archive import looks_like_redo
+
+        return looks_like_redo(text)
 
     def _directive(self, text: str, st: _State) -> None:
         """選択中の案件に社長の追加指示を足す（担当者への作業を 1 件起票）."""
@@ -609,6 +617,21 @@ class SecretaryConsole:
             )
             body = self.ask("指示> ").strip()
             if not body:
+                self.say("秘書: 取りやめました。")
+                return
+        from ai_company.services.archive import looks_like_redo
+
+        if looks_like_redo(body):
+            self.say(
+                f"秘書: 「{body}」は、案件そのもののやり直し（いまの案件を閉じてアーカイブし、"
+                "最初から受け直す）のことですか？"
+            )
+            self.say("  1) 案件をやり直す  2) いまの成果物への手直し指示として出す  3) やめる")
+            choice = self.ask("社長> ").strip()
+            if choice in ("1", "やり直す", "やり直し"):
+                self._redo(st)
+                return
+            if choice not in ("2", "手直し", "指示"):
                 self.say("秘書: 取りやめました。")
                 return
         try:
@@ -1043,7 +1066,7 @@ class SecretaryConsole:
     def _redo(self, st: _State) -> None:
         """案件を閉じてアーカイブし、同じ（直した）依頼文で最初から受け直す."""
         from ai_company.db import session_scope
-        from ai_company.services.archive import prepare_redo, record_redo, redo_goal
+        from ai_company.services.archive import prepare_redo, redo_goal, set_pending_redo
 
         if st.project_id is None or st.archived:
             self.say("秘書: やり直す案件がありません。")
@@ -1064,10 +1087,12 @@ class SecretaryConsole:
         with session_scope() as session:
             prepare_redo(session, old_id)
         self.say("秘書: 組織を設計し直して、最後まで進めます（Ctrl+C で中断できます）。")
-        new_id = run_request(goal, runner=self.runner)
+        set_pending_redo(old_id)
+        try:
+            new_id = run_request(goal, runner=self.runner)
+        finally:
+            set_pending_redo(None)
         if new_id and new_id != old_id:
-            with session_scope() as session:
-                record_redo(session, old_id, new_id)
             self.selected = new_id
             self.say("秘書: やり直しの案件を始めました。元の案件はアーカイブにあります。")
 

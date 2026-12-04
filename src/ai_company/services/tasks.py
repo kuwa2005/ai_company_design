@@ -59,6 +59,11 @@ def create_project(
         target_id=project.id,
         metadata={"name": name},
     )
+    from ai_company.services.archive import record_redo, take_pending_redo
+
+    redo_of = take_pending_redo()
+    if redo_of:
+        record_redo(session, redo_of, project.id)
     base = take_pending_base()
     if base:
         # 土台の成果物を先に複製し、git の最初の版に含める（以後の変更だけが証跡になる）

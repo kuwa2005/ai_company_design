@@ -138,3 +138,62 @@ def test_console_delete_needs_explicit_yes(
     assert "削除しませんでした" in capsys.readouterr().out
     db_session.expire_all()
     assert b not in ar.deleted_project_ids(db_session)
+
+
+def test_looks_like_redo() -> None:
+    assert ar.looks_like_redo("やり直し") and ar.looks_like_redo("最初からやり直して。")
+    assert ar.looks_like_redo("作り直し") and ar.looks_like_redo(" redo ")
+    assert not ar.looks_like_redo("ログイン画面のボタン配置を全部やり直してほしい")
+    assert not ar.looks_like_redo("CSV 出力も") and not ar.looks_like_redo("")
+
+
+def test_cli_directive_refuses_bare_redo_word(tmp_env: Path, db_session: Session) -> None:
+    pid = start_goal(db_session, GOAL).project.id
+    db_session.commit()
+    cli = CliRunner()
+    out = cli.invoke(app, ["指示", "やり直し", "--project", pid])
+    assert out.exit_code == 2 and "ai-company やり直し" in out.output
+    from ai_company.services.directives import directives_of
+
+    db_session.expire_all()
+    assert not directives_of(db_session, pid)
+    out = cli.invoke(app, ["指示", "やり直し", "--project", pid, "--as-directive"])
+    assert out.exit_code == 0, out.output
+
+
+def test_console_directive_redo_word_asks_first(
+    tmp_env: Path, db_session: Session, capsys: pytest.CaptureFixture[str]
+) -> None:
+    pid = start_goal(db_session, GOAL).project.id
+    db_session.commit()
+    ran: list[str] = []
+    original = sc.run_request
+    sc.run_request = lambda goal, **_kw: ran.append(goal) or None  # type: ignore[assignment]
+    try:
+        # 指示の欄に「やり直し」→ 確かめる → 1) 案件をやり直す → 依頼文はそのまま → はい
+        answers = iter(["指示", "やり直し", "1", "", "y", "終了"])
+        sc.run_console(runner="mock", input_fn=lambda _p: next(answers))
+    finally:
+        sc.run_request = original
+    out = "".join(capsys.readouterr().out.split())
+    assert "案件そのもののやり直し" in out
+    assert ran == [GOAL]
+    db_session.expire_all()
+    assert ar.is_archived(db_session, pid)
+    from ai_company.services.directives import directives_of
+
+    assert not directives_of(db_session, pid)
+
+
+def test_redo_link_is_recorded_when_the_new_project_is_created(
+    db_session: Session, tmp_env: Path
+) -> None:
+    a = start_goal(db_session, GOAL).project.id
+    ar.prepare_redo(db_session, a)
+    ar.set_pending_redo(a)
+    try:
+        b = start_goal(db_session, GOAL).project.id
+    finally:
+        ar.set_pending_redo(None)
+    assert any("やり直しとして" in x for x in timeline_lines(db_session, b))
+    assert any("やり直しました" in x for x in timeline_lines(db_session, a))

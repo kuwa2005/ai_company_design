@@ -660,6 +660,7 @@ def continue_until_gate(
     denied_streak = 0
     tracker = _start_tracker(session, project_id)
     for cycle in range(1, max_cycles + 1):
+        session.commit()  # 前のサイクルまでを確定（別の画面から見える・中断しても残る）
         result.cycles = cycle
 
         if project_id and _midpoint_hold(session, project_id, cfg):
@@ -882,6 +883,7 @@ def run_autonomous(
     stall_limit = _stall_cycles(cfg)
     tracker = _start_tracker(session, project_id)
     for cycle in range(1, max_cycles + 1):
+        session.commit()  # 前のサイクルまでを確定（別の画面から見える・中断しても残る）
         result.cycles = cycle
         # A rejected/reconsidered old approval must not leave the company idle.
         # Give such work back to its nearest AI supervisor before considering a stop.

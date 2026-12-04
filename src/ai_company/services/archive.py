@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import shutil
+import threading
 from datetime import datetime
 from pathlib import Path
 
@@ -28,6 +29,31 @@ ARCHIVED = "project_archived"
 UNARCHIVED = "project_unarchived"
 DELETED = "project_deleted"
 REDONE = "project_redone"
+# 指示の欄に「やり直し」だけが入ったら、追加指示ではなく案件のやり直しか確かめる
+REDO_WORDS: tuple[str, ...] = ("やり直", "最初から", "作り直", "redo")
+
+_pending_redo: str | None = None
+_pending_lock = threading.Lock()
+
+
+def looks_like_redo(text: str) -> bool:
+    """短い文で「やり直し」「最初から」などだけを言っている（中身のある手直し指示ではない）."""
+    body = " ".join(text.split()).strip("。．.！!？?　 ")
+    return 0 < len(body) <= 12 and any(w in body.lower() for w in REDO_WORDS)
+
+
+def set_pending_redo(project_id: str | None) -> None:
+    """次に作る案件を、この案件のやり直しとして記録する（作った時点で新旧をつなぐ）."""
+    global _pending_redo
+    with _pending_lock:
+        _pending_redo = project_id
+
+
+def take_pending_redo() -> str | None:
+    global _pending_redo
+    with _pending_lock:
+        pid, _pending_redo = _pending_redo, None
+    return pid
 
 
 def _states(session: Session) -> tuple[set[str], set[str]]:
