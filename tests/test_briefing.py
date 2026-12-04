@@ -77,3 +77,11 @@ def test_console_reports_once_then_only_on_news(
 def test_no_projects_no_report(tmp_env: Path, capsys: pytest.CaptureFixture[str]) -> None:
     sc.run_console(runner="mock", input_fn=lambda _p: "終了")
     assert "ご報告です" not in capsys.readouterr().out
+
+
+def test_events_in_the_same_second_are_not_lost(db_session: Session, tmp_env: Path) -> None:
+    br.record_briefed(db_session)
+    since = br.last_briefed_at(db_session)
+    start_goal(db_session, "直後に受け付けた依頼")  # same second as the report
+    news = br.build_briefing(db_session, since=since).news
+    assert any("直後に受け付けた依頼" in n for n in news)

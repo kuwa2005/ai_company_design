@@ -259,7 +259,8 @@ def _keyword_plan(goal: str) -> GoalPlan:
     """Deterministic planner: generic skeleton + thin domain overlay + gap scan."""
     g = goal.strip()
     lower = g.lower()
-    name = g if len(g) <= 48 else g[:45] + "..."
+    head = g.splitlines()[0].strip() if g.strip() else g  # 補足（社長の回答）は名前に入れない
+    name = head if len(head) <= 48 else head[:45] + "..."
     goal_risk = classify_risk(g)
 
     tasks = _generic_decompose_skeleton(g, goal_risk)

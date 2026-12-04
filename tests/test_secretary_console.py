@@ -42,7 +42,7 @@ def test_greets_and_asks_what_to_do(tmp_env: Path, capsys: pytest.CaptureFixture
 def test_free_text_becomes_a_request_after_confirmation(
     tmp_env: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    sc.run_console(runner="mock", input_fn=_inputs(GOAL, "", "q"))
+    sc.run_console(runner="mock", input_fn=_inputs(GOAL, "", "", "q"))
     out = capsys.readouterr().out
     assert f"「{GOAL}」を新しい依頼として承ります" in out
     assert "ほかに何をしましょうか？" in out
@@ -54,7 +54,7 @@ def test_free_text_becomes_a_request_after_confirmation(
 def test_declined_request_starts_nothing(
     tmp_env: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    sc.run_console(runner="mock", input_fn=_inputs(GOAL, "n", "終了"))
+    sc.run_console(runner="mock", input_fn=_inputs(GOAL, "", "n", "終了"))
     assert "取りやめました" in capsys.readouterr().out
     assert not (tmp_env / "projects").exists() or not any((tmp_env / "projects").iterdir())
 

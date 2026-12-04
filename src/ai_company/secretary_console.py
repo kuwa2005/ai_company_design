@@ -259,6 +259,7 @@ class SecretaryConsole:
 
     def _request(self, goal: str) -> None:
         self.say(f"秘書: 「{goal}」を新しい依頼として承ります。")
+        goal = self._intake(goal)
         if not self.confirm("秘書: 始めてよろしいですか？"):
             self.say("秘書: 取りやめました。")
             return
@@ -266,6 +267,36 @@ class SecretaryConsole:
         project_id = run_request(goal, runner=self.runner)
         if project_id:
             self.selected = project_id
+
+    def _intake(self, goal: str) -> str:
+        """依頼文から分からないことだけを短く聞き、答えを依頼文に補足する."""
+        from ai_company.services.intake import intake_questions, resolve_answer, with_answers
+
+        questions = intake_questions(goal)
+        if not questions:
+            return goal
+        self.say(
+            "秘書: 組織を決める前に、いくつか確認させてください"
+            "（空のまま Enter で飛ばせます。「おまかせ」で以降も省略）。"
+        )
+        answers = []
+        for q in questions:
+            self.say(f"秘書: {q.question}")
+            for i, opt in enumerate(q.options, start=1):
+                self.say(f"  {i}) {opt}")
+            raw = self.ask("社長> ")
+            if raw.strip() in ("おまかせ", "お任せ"):
+                break
+            answer = resolve_answer(q, raw)
+            if answer:
+                answers.append((q, answer))
+        if not answers:
+            return goal
+        final = with_answers(goal, answers)
+        self.say("秘書: 次の補足を付けて依頼します。")
+        for q, a in answers:
+            self.say(f"  - {q.label}: {a}")
+        return final
 
     def _resume(self, st: _State) -> None:
         if st.project_id is None or st.project_status != "ACTIVE":

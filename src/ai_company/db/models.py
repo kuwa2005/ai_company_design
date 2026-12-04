@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import (
@@ -20,6 +20,16 @@ from sqlalchemy import (
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, relationship
 
 
+def _utcnow() -> datetime:
+    """UTC (naive), with microseconds.
+
+    ``server_default=func.now()`` alone stores whole seconds in SQLite, so rows of
+    the same second could not be ordered or compared with "since the last report".
+    The server default stays for rows written outside the ORM.
+    """
+    return datetime.now(UTC).replace(tzinfo=None)
+
+
 class Base(DeclarativeBase):
     pass
 
@@ -33,7 +43,9 @@ class Project(Base):
     status: Mapped[str] = mapped_column(String(32), default="ACTIVE")
     budget_soft: Mapped[float | None] = mapped_column(Float, nullable=True)
     budget_hard: Mapped[float | None] = mapped_column(Float, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, server_default=func.now()
+    )
 
     tasks: Mapped[list[Task]] = relationship(back_populates="project")
 
@@ -67,9 +79,11 @@ class Task(Base):
     estimated_cost: Mapped[float] = mapped_column(Float, default=0.0)
     leased_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, server_default=func.now()
+    )
     updated_at: Mapped[datetime] = mapped_column(
-        DateTime, server_default=func.now(), onupdate=func.now()
+        DateTime, default=_utcnow, server_default=func.now(), onupdate=func.now()
     )
 
     project: Mapped[Project] = relationship(back_populates="tasks")
@@ -95,7 +109,7 @@ class Worker(Base):
     task_id: Mapped[str] = mapped_column(ForeignKey("tasks.id"), nullable=False, index=True)
     status: Mapped[str] = mapped_column(String(32), default="HIRED", index=True)
     pid: Mapped[int | None] = mapped_column(Integer, nullable=True)
-    hired_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    hired_at: Mapped[datetime] = mapped_column(DateTime, default=_utcnow, server_default=func.now())
     terminated_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     cost_estimated: Mapped[float] = mapped_column(Float, default=0.0)
     cost_actual: Mapped[float | None] = mapped_column(Float, nullable=True)
@@ -107,7 +121,9 @@ class Execution(Base):
     id: Mapped[str] = mapped_column(String(64), primary_key=True)
     task_id: Mapped[str] = mapped_column(ForeignKey("tasks.id"), nullable=False, index=True)
     worker_id: Mapped[str] = mapped_column(ForeignKey("workers.id"), nullable=False, index=True)
-    started_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, server_default=func.now()
+    )
     finished_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
     exit_code: Mapped[int | None] = mapped_column(Integer, nullable=True)
     stdout_path: Mapped[str | None] = mapped_column(String(1024), nullable=True)
@@ -134,7 +150,9 @@ class StaffingRequest(Base):
     approved_count: Mapped[int] = mapped_column(Integer, default=0)
     reason: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(32), default="REQUESTED")
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, server_default=func.now()
+    )
 
 
 class BudgetEntry(Base):
@@ -145,7 +163,9 @@ class BudgetEntry(Base):
     scope_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
     amount: Mapped[float] = mapped_column(Float, nullable=False)
     kind: Mapped[str] = mapped_column(String(32), nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, server_default=func.now(), index=True
+    )
 
 
 class Approval(Base):
@@ -157,7 +177,9 @@ class Approval(Base):
     approved_by: Mapped[str | None] = mapped_column(String(64), nullable=True)
     status: Mapped[str] = mapped_column(String(32), default="PENDING")
     reason: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, server_default=func.now()
+    )
     resolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
 
 
@@ -171,7 +193,9 @@ class AuditEvent(Base):
     target_type: Mapped[str] = mapped_column(String(32), nullable=False)
     target_id: Mapped[str] = mapped_column(String(64), nullable=False)
     metadata_json: Mapped[dict[str, Any] | None] = mapped_column("metadata", JSON, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now(), index=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, server_default=func.now(), index=True
+    )
 
 
 class Artifact(Base):
@@ -183,7 +207,9 @@ class Artifact(Base):
     kind: Mapped[str] = mapped_column(String(64), nullable=False)
     path: Mapped[str] = mapped_column(String(1024), nullable=False)
     metadata_json: Mapped[dict[str, Any] | None] = mapped_column("metadata", JSON, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, server_default=func.now()
+    )
 
 
 class EvidenceBundle(Base):
@@ -202,7 +228,9 @@ class EvidenceBundle(Base):
     test_summary: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     payload: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     ok: Mapped[bool] = mapped_column(Boolean, default=False)
-    generated_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    generated_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, server_default=func.now()
+    )
 
 
 class CircuitBreakerState(Base):
@@ -225,7 +253,9 @@ class ValidationPlan(Base):
     judge_required: Mapped[bool] = mapped_column(Boolean, default=True)
     status: Mapped[str] = mapped_column(String(32), default="OPEN", index=True)
     source_execution_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, server_default=func.now()
+    )
 
 
 class ValidationResult(Base):
@@ -243,7 +273,9 @@ class ValidationResult(Base):
     findings: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
     evidence: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
     confidence: Mapped[float | None] = mapped_column(Float, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, server_default=func.now()
+    )
 
 
 class JudgeDecision(Base):
@@ -258,7 +290,9 @@ class JudgeDecision(Base):
     reasons: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
     conflicting_reviews: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
     repair_tasks: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, server_default=func.now()
+    )
 
 
 # --- 動的組織（doc/17_DYNAMIC_ORGANIZATION.md） ---------------------------------
@@ -280,7 +314,9 @@ class OrgUnit(Base):
     head_role: Mapped[str | None] = mapped_column(String(64), nullable=True)
     position: Mapped[int] = mapped_column(Integer, default=0)
     dissolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, server_default=func.now()
+    )
 
 
 class OrgRole(Base):
@@ -298,7 +334,9 @@ class OrgRole(Base):
     permissions: Mapped[list[Any] | None] = mapped_column(JSON, nullable=True)
     position: Mapped[int] = mapped_column(Integer, default=0)
     dissolved_at: Mapped[datetime | None] = mapped_column(DateTime, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, server_default=func.now()
+    )
 
 
 class OrgHistory(Base):
@@ -312,4 +350,6 @@ class OrgHistory(Base):
     deliverable_type: Mapped[str] = mapped_column(String(32), default="")
     structure: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
     outcome: Mapped[dict[str, Any] | None] = mapped_column(JSON, nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, server_default=func.now())
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime, default=_utcnow, server_default=func.now()
+    )
