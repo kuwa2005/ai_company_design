@@ -1401,6 +1401,19 @@ def priority_cmd(
     console.print(f"案件 {pid} を{LEVEL_JA[parsed]}にしました", markup=False)
 
 
+def performance_cmd(
+    days: int = typer.Option(30, "--days", help="直近 N 日に受けた案件（0 で全期間）"),
+) -> None:
+    """会社の業績（案件の行き先・納期・品質・差し戻し・稼働・教訓）。何も起動しません."""
+    from ai_company.services.performance import build_performance
+
+    with session_scope() as session:
+        for line in build_performance(session, days=max(0, days)).lines():
+            console.print(line, markup=False)
+
+
+for _name in ("業績", "performance"):
+    app.command(_name)(performance_cmd)
 for _name in ("優先", "priority"):
     app.command(_name)(priority_cmd)
 for _name in ("検収", "accept"):

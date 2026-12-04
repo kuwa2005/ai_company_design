@@ -27,6 +27,7 @@ _DIRECTIVE_PREFIXES: tuple[str, ...] = ("指示 ", "指示　", "指示:", "指�
 _DIRECTIVE_WORDS: tuple[str, ...] = ("指示", "instruct")
 _RESUME_ALL_WORDS: tuple[str, ...] = ("全部", "全案件を進", "まとめて", "すべて進", "resume all")
 _PRIORITY_WORDS: tuple[str, ...] = ("優先", "至急", "後回し", "priority")
+_PERFORMANCE_WORDS: tuple[str, ...] = ("業績", "成績", "経営", "performance")
 _ACCEPT_WORDS: tuple[str, ...] = ("検収", "受け取", "受領", "accept")
 _CLOSE_WORDS: tuple[str, ...] = ("閉じる", "中止", "棚卸", "整理", "close")
 _REPORT_WORDS: tuple[str, ...] = ("報告", "日報", "全案件", "まとめ", "report")
@@ -167,6 +168,8 @@ class SecretaryConsole:
             menu.add("report", "全案件の報告を聞く")
         if st.has_history:
             menu.add("history", "過去の組織と教訓を見る")
+        if st.project_id:
+            menu.add("performance", "会社の業績を見る（直近 30 日）")
         if len(st.active_projects) > 1:
             menu.add("switch", f"案件を切り替える（進行中 {len(st.active_projects)} 件）")
             menu.add("resume_all", f"進行中の全案件を順に進める（{len(st.active_projects)} 件）")
@@ -262,6 +265,7 @@ class SecretaryConsole:
                 (_ANSWER_WORDS, "answer"),
                 (_APPROVAL_WORDS, "approval"),
                 (_STATUS_WORDS, "status"),
+                (_PERFORMANCE_WORDS, "performance"),
                 (_PRIORITY_WORDS, "priority"),
                 (_ACCEPT_WORDS, "accept"),
                 (_CLOSE_WORDS, "stocktake"),
@@ -298,6 +302,15 @@ class SecretaryConsole:
             self._history()
         elif action == "stocktake":
             self._stocktake(st)
+        elif action == "performance":
+            from ai_company.db import session_scope
+            from ai_company.services.performance import build_performance
+
+            with session_scope() as session:
+                lines = build_performance(session, days=30).lines()
+            self.say(f"秘書: {lines[0]}です。")
+            for line in lines[1:]:
+                self.say(line)
         elif action == "priority":
             self._priority(st)
         elif action == "resume_all":
