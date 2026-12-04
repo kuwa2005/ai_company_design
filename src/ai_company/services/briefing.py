@@ -122,6 +122,13 @@ def build_briefing(session: Session, *, since: datetime | None = None) -> Briefi
     if other_asks:
         b.asks.append(f"止まっている作業の承認待ちが {len(other_asks)} 件あります")
 
+    from ai_company.services.stocktake import stale_projects
+
+    for p, days in stale_projects(session):
+        b.asks.append(
+            f"「{names[p.id]}」は {days} 日動いていません。続けるなら「続き」、"
+            "やめるなら「閉じる」とお知らせください"
+        )
     for p in projects:
         if p.status != ProjectStatus.ACTIVE:
             continue

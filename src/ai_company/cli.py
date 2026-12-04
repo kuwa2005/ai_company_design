@@ -1283,6 +1283,35 @@ def estimate_cmd(
     console.print("\n".join(est.lines()), markup=False)
 
 
+def close_cmd(
+    project: str | None = typer.Option(None, "--project", help="案件 ID（省略時は最新の進行中）"),
+    reason: str = typer.Option("", "--reason", help="閉じる理由（記録に残る）"),
+    yes: bool = typer.Option(False, "--yes", "-y", help="確認せずに閉じる"),
+) -> None:
+    """案件を閉じる（中止）。未着手の作業は取り消し、記録・成果物・報告書は残す."""
+    from ai_company.secretary_console import latest_active_project
+    from ai_company.services.stocktake import close_project
+
+    pid = project or latest_active_project()
+    if not pid:
+        console.print("閉じられる進行中の案件がありません", markup=False)
+        raise typer.Exit(code=2)
+    if not yes and not typer.confirm(f"案件 {pid} を閉じます（中止）。よろしいですか？"):
+        console.print("取りやめました", markup=False)
+        return
+    with session_scope() as session:
+        try:
+            proj = close_project(session, pid, reason=reason)
+        except ValueError as exc:
+            console.print(str(exc), markup=False)
+            raise typer.Exit(code=2) from None
+        name = proj.name
+    console.print(f"案件「{name}」を閉じました（記録・成果物・完了報告書は案件フォルダに残っています）",
+                  markup=False)
+
+
+for _name in ("閉じる", "close"):
+    app.command(_name)(close_cmd)
 for _name in ("見積り", "estimate"):
     app.command(_name)(estimate_cmd)
 for _name in ("報告", "report"):

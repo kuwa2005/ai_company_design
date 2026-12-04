@@ -23,6 +23,7 @@ _STATUS_WORDS: tuple[str, ...] = ("状況", "進捗", "どう", "status")
 _ANSWER_WORDS: tuple[str, ...] = ("回答", "答え", "確認事項", "answer")
 _APPROVAL_WORDS: tuple[str, ...] = ("承認", "approval")
 _ORG_WORDS: tuple[str, ...] = ("組織", "org")
+_CLOSE_WORDS: tuple[str, ...] = ("閉じる", "中止", "棚卸", "整理", "close")
 _REPORT_WORDS: tuple[str, ...] = ("報告", "日報", "全案件", "まとめ", "report")
 _HISTORY_WORDS: tuple[str, ...] = ("教訓", "実績", "過去の組織", "履歴", "history")
 _SWITCH_WORDS: tuple[str, ...] = ("切り替え", "切替", "案件を選", "switch")
@@ -43,6 +44,7 @@ class _State:
     dynamic_org: bool = False
     org_lines: list[str] = field(default_factory=list)
     has_history: bool = False
+    stale: list[tuple[str, str, int]] = field(default_factory=list)  # (id, name, days)
 
 
 @dataclass
@@ -119,6 +121,9 @@ class SecretaryConsole:
                 st.dynamic_org = project_has_dynamic_org(session, project.id)
                 st.org_lines = org_brief_lines(session, project.id)
             st.pending_approvals = len(list_approvals(session, status="PENDING"))
+            from ai_company.services.stocktake import stale_projects
+
+            st.stale = [(p.id, p.name, d) for p, d in stale_projects(session)]
             from ai_company.db.models import OrgHistory
 
             st.has_history = session.scalar(select(OrgHistory.id).limit(1)) is not None
@@ -129,6 +134,8 @@ class SecretaryConsole:
         active = st.project_status == "ACTIVE"
         if st.pending_approvals:
             menu.add("approval", f"承認待ちに答える（{st.pending_approvals} 件）")
+        if st.stale:
+            menu.add("stocktake", f"長く動いていない案件を整理する（{len(st.stale)} 件）")
         if st.open_questions:
             menu.add("answer", f"確認事項に答える（{len(st.open_questions)} 件）")
         if active:
@@ -226,6 +233,7 @@ class SecretaryConsole:
                 (_ANSWER_WORDS, "answer"),
                 (_APPROVAL_WORDS, "approval"),
                 (_STATUS_WORDS, "status"),
+                (_CLOSE_WORDS, "stocktake"),
                 (_REPORT_WORDS, "report"),
                 (_HISTORY_WORDS, "history"),
                 (_ORG_WORDS, "org"),
@@ -256,6 +264,8 @@ class SecretaryConsole:
             self._org(st)
         elif action == "history":
             self._history()
+        elif action == "stocktake":
+            self._stocktake(st)
         elif action == "ask":
             self._ask(text, st)
         elif action == "report":
@@ -309,6 +319,34 @@ class SecretaryConsole:
         for q, a in answers:
             self.say(f"  - {q.label}: {a}")
         return final
+
+    def _stocktake(self, st: _State) -> None:
+        """長く動いていない案件（無ければ選択中の案件）を、続けるか閉じるか聞く."""
+        from ai_company.db import session_scope
+        from ai_company.services.stocktake import close_project
+
+        targets = st.stale or (
+            [(st.project_id, st.project_name, 0)]
+            if st.project_id and st.project_status == "ACTIVE"
+            else []
+        )
+        if not targets:
+            self.say("秘書: 閉じられる進行中の案件はありません。")
+            return
+        for pid, name, days in targets:
+            idle = f"{days} 日動いていません。" if days else ""
+            self.say(f"秘書: 「{_short(name)}」は{idle}どうしますか？")
+            self.say("  1) 続ける（いまは何もしない）  2) 閉じる（中止）")
+            raw = self.ask("社長> ")
+            if raw.strip() not in ("2", "閉じる", "中止"):
+                self.say("秘書: そのままにします。")
+                continue
+            with session_scope() as session:
+                close_project(session, pid, reason="社長の判断（棚卸し）")
+            self.say(
+                f"秘書: 「{_short(name)}」を閉じました。"
+                "記録・成果物・完了報告書は案件フォルダに残しています。"
+            )
 
     def _ask(self, question: str, st: _State) -> None:
         from ai_company.db import session_scope

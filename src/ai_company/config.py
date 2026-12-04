@@ -215,6 +215,8 @@ class ProjectsConfig(BaseModel):
     per_project_workspace: bool = True
     # work/ を git リポジトリにする（変更の証跡と履歴のため）
     git_init: bool = True
+    # 棚卸し: 進行中のままこの日数動いていない案件を、秘書が「続けるか閉じるか」聞く（0 で無効）
+    stale_days: int = 7
 
 
 class SettingsConfig(BaseModel):

@@ -88,7 +88,12 @@ def write_completion_report(session: Session, project_id: str) -> Path | None:
 
     lines += ["", "## 結論", ""]
     all_done = bool(work) and len(done) == len(work)
-    if all_done and not open_q:
+    if str(project.status) == "CANCELLED":
+        lines.append(
+            f"この案件は社長の判断で**中止**しました（作業 {len(done)}/{len(work)} 件まで完了）。"
+            "できている成果物と記録はこのフォルダに残しています。"
+        )
+    elif all_done and not open_q:
         lines.append(
             "作業はすべて品質保証部の独立検証を通り、出荷前の点検も終わりました。"
             "**リリース可**です。"
