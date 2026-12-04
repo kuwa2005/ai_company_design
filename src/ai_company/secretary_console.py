@@ -23,6 +23,7 @@ _STATUS_WORDS: tuple[str, ...] = ("状況", "進捗", "どう", "status")
 _ANSWER_WORDS: tuple[str, ...] = ("回答", "答え", "確認事項", "answer")
 _APPROVAL_WORDS: tuple[str, ...] = ("承認", "approval")
 _ORG_WORDS: tuple[str, ...] = ("組織", "org")
+_REPORT_WORDS: tuple[str, ...] = ("報告", "日報", "全案件", "まとめ", "report")
 _HISTORY_WORDS: tuple[str, ...] = ("教訓", "実績", "過去の組織", "履歴", "history")
 _SWITCH_WORDS: tuple[str, ...] = ("切り替え", "切替", "案件を選", "switch")
 _QUIT_WORDS: tuple[str, ...] = ("終了", "おわり", "終わり", "やめる", "q", "quit", "exit", "bye")
@@ -136,6 +137,8 @@ class SecretaryConsole:
             menu.add("status", "状況を見る")
         if st.dynamic_org:
             menu.add("org", "この案件の組織を見る")
+        if st.project_id:
+            menu.add("report", "全案件の報告を聞く")
         if st.has_history:
             menu.add("history", "過去の組織と教訓を見る")
         if len(st.active_projects) > 1:
@@ -161,6 +164,7 @@ class SecretaryConsole:
 
     def run(self) -> None:
         self.say("秘書: お疲れさまです。秘書です。")
+        self._brief()
         first = True
         while True:
             st = self._state()
@@ -220,6 +224,7 @@ class SecretaryConsole:
                 (_ANSWER_WORDS, "answer"),
                 (_APPROVAL_WORDS, "approval"),
                 (_STATUS_WORDS, "status"),
+                (_REPORT_WORDS, "report"),
                 (_HISTORY_WORDS, "history"),
                 (_ORG_WORDS, "org"),
                 (_SWITCH_WORDS, "switch"),
@@ -245,6 +250,8 @@ class SecretaryConsole:
             self._org(st)
         elif action == "history":
             self._history()
+        elif action == "report":
+            self._brief(always=True)
         elif action == "switch":
             self._switch(st)
 
@@ -309,6 +316,31 @@ class SecretaryConsole:
         from ai_company.cli import org_cmd
 
         org_cmd(project=st.project_id, history=False, limit=10)
+
+    def _brief(self, *, always: bool = False) -> None:
+        """前回からの動きと、社長にお願いしたいことを最初に報告する（日報にも保存）."""
+        from ai_company.db import session_scope
+        from ai_company.db.models import Project
+        from ai_company.services.briefing import (
+            build_briefing,
+            last_briefed_at,
+            record_briefed,
+            save_report,
+        )
+
+        with session_scope() as session:
+            if session.scalar(select(Project.id).limit(1)) is None:
+                return
+            since = last_briefed_at(session)
+            briefing = build_briefing(session, since=since)
+            if not always and since is not None and not briefing.news:
+                record_briefed(session)
+                return  # 前回から動きが無ければ繰り返さない（メニューの説明で足りる）
+            record_briefed(session)
+        self.say("秘書: ご報告です。")
+        for line in briefing.lines():
+            self.say(f"  {line}")
+        save_report(briefing)
 
     def _history(self) -> None:
         from ai_company.db import session_scope

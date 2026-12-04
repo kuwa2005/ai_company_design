@@ -1250,6 +1250,25 @@ def export_cmd(
     )
 
 
+def report_cmd() -> None:
+    """秘書の報告: 前回からの動き・社長にお願いしたいこと・進行中の案件（日報に保存）."""
+    from ai_company.services.briefing import (
+        build_briefing,
+        last_briefed_at,
+        record_briefed,
+        save_report,
+    )
+
+    with session_scope() as session:
+        briefing = build_briefing(session, since=last_briefed_at(session))
+        record_briefed(session)
+    console.print("\n".join(briefing.lines()), markup=False)
+    path = save_report(briefing)
+    console.print(f"日報に保存しました: {path}", markup=False)
+
+
+for _name in ("報告", "report"):
+    app.command(_name)(report_cmd)
 for _name in ("書き出し", "export"):
     app.command(_name)(export_cmd)
 for _name in ("依頼", "request"):
