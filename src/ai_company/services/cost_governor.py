@@ -550,23 +550,81 @@ def project_run_count(session: Session, project_id: str) -> int:
     )
 
 
+BUDGET_SET_EVENT = "project_budget_set"
+MAX_PROJECT_BUDGET = 1000
+
+
+def project_budget(session: Session, project_id: str) -> int | None:
+    """社長が決めたこの案件の予算（Worker 起動回数の上限）。決めていなければ None."""
+    from ai_company.db.models import AuditEvent
+
+    event = session.scalars(
+        select(AuditEvent)
+        .where(AuditEvent.event_type == BUDGET_SET_EVENT, AuditEvent.target_id == project_id)
+        .order_by(AuditEvent.created_at.desc(), AuditEvent.id.desc())
+        .limit(1)
+    ).first()
+    if event is None:
+        return None
+    raw = (event.metadata_json or {}).get("runs")
+    return raw if isinstance(raw, int) and raw > 0 else None
+
+
+def set_project_budget(session: Session, project_id: str, runs: int) -> int:
+    """案件の予算（起動回数の上限）を社長が決める。引き上げの承認分はこの上に足される."""
+    from ai_company.db.models import Project
+    from ai_company.services.audit import record_audit
+
+    if session.get(Project, project_id) is None:
+        raise ValueError(f"案件が見つかりません: {project_id}")
+    if not 1 <= runs <= MAX_PROJECT_BUDGET:
+        raise ValueError(f"予算は 1〜{MAX_PROJECT_BUDGET} 回で決めてください")
+    record_audit(
+        session,
+        event_type=BUDGET_SET_EVENT,
+        actor_type="human",
+        actor_id="owner",
+        target_type="project",
+        target_id=project_id,
+        metadata={"runs": runs, "used": project_run_count(session, project_id)},
+    )
+    session.flush()
+    # 上限に達して引き上げを聞いている最中に、社長が予算を決め直したら、その問いは済んだことにする
+    pending = pending_limit_raise(session, project_id)
+    if pending is not None and project_run_count(session, project_id) < runs:
+        pending.status = "REJECTED"
+        pending.approved_by = "owner"
+        pending.resolved_at = datetime.now(UTC).replace(tzinfo=None)
+        session.flush()
+    return runs
+
+
 def project_run_limit(session: Session, project_id: str, cfg: AppConfig) -> int:
-    """設定の上限 + 社長が承認した引き上げ分。0 は無効."""
+    """案件の上限（社長が決めた予算、無ければ設定の上限）+ 承認した引き上げ分。0 は無効."""
     from ai_company.db.models import AuditEvent
 
     lim = cfg.budget.budget.project
-    if lim.max_worker_runs <= 0:
+    budget = project_budget(session, project_id)
+    base = budget if budget is not None else lim.max_worker_runs
+    if base <= 0:
         return 0
-    raises = int(
-        session.scalar(
-            select(func.count())
-            .select_from(AuditEvent)
-            .where(AuditEvent.event_type == _RAISED_EVENT, AuditEvent.target_id == project_id)
-        )
-        or 0
+    stmt = (
+        select(func.count())
+        .select_from(AuditEvent)
+        .where(AuditEvent.event_type == _RAISED_EVENT, AuditEvent.target_id == project_id)
     )
-    step = lim.raise_step if lim.raise_step > 0 else lim.max_worker_runs
-    return lim.max_worker_runs + raises * step
+    if budget is not None:
+        # 予算を決め直したら、それより前の引き上げは数えない（決め直した値が新しい上限）
+        set_at = session.scalar(
+            select(func.max(AuditEvent.created_at)).where(
+                AuditEvent.event_type == BUDGET_SET_EVENT, AuditEvent.target_id == project_id
+            )
+        )
+        if set_at is not None:
+            stmt = stmt.where(AuditEvent.created_at > set_at)
+    raises = int(session.scalar(stmt) or 0)
+    step = lim.raise_step if lim.raise_step > 0 else base
+    return base + raises * step
 
 
 def _project_of_approval(approval: Any) -> str | None:

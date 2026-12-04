@@ -1520,6 +1520,42 @@ def guide_cmd() -> None:
     console.print("すべてのコマンド: ai-company --help", markup=False)
 
 
+def budget_cap_cmd(
+    runs: int = typer.Argument(..., help="この案件の Worker 起動回数の上限（1〜1000）"),
+    project: str | None = typer.Option(None, "--project", help="案件 ID（省略時は最新の進行中）"),
+) -> None:
+    """案件の予算（Worker 起動回数の上限）を決める。届いたら止めて社長に引き上げを聞く."""
+    from ai_company.config import load_config
+    from ai_company.secretary_console import latest_active_project
+    from ai_company.services.cost_governor import (
+        project_run_count,
+        project_run_limit,
+        set_project_budget,
+    )
+
+    pid = project or latest_active_project()
+    if not pid:
+        console.print("進行中の案件がありません", markup=False)
+        raise typer.Exit(code=2)
+    with session_scope() as session:
+        try:
+            set_project_budget(session, pid, runs)
+        except ValueError as exc:
+            console.print(str(exc), markup=False)
+            raise typer.Exit(code=2) from None
+        used = project_run_count(session, pid)
+        limit = project_run_limit(session, pid, load_config())
+    console.print(
+        f"案件 {pid} の予算を Worker 起動 {limit} 回にしました（これまで {used} 回）", markup=False
+    )
+    if used >= limit:
+        console.print(
+            "すでに上限に達しています。続きを進めると引き上げの承認を求めます", markup=False
+        )
+
+
+for _name in ("予算", "cap"):
+    app.command(_name)(budget_cap_cmd)
 for _name in ("使い方", "guide"):
     app.command(_name)(guide_cmd)
 for _name in ("台帳", "catalog"):

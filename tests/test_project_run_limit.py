@@ -106,3 +106,62 @@ def test_zero_disables_the_limit(db_session: Session, tmp_env: Path) -> None:
     _limit(tmp_env, 0)
     pid = start_goal(db_session, GOAL).project.id
     assert cg.project_run_limit(db_session, pid, load_config()) == 0
+
+
+# --- 0.3.27: 案件ごとの予算（社長が決める上限） -------------------------------------
+
+
+def test_president_budget_overrides_the_setting(db_session: Session, tmp_env: Path) -> None:
+    pid = start_goal(db_session, GOAL).project.id
+    answer_meeting_questions(db_session, pid)
+    assert cg.project_budget(db_session, pid) is None
+    cg.set_project_budget(db_session, pid, 4)
+    assert cg.project_run_limit(db_session, pid, load_config()) == 4
+    auto = run_autonomous(db_session, project_id=pid, max_cycles=60, runner="mock")
+    assert auto.stopped_reason == "run_limit"
+    assert cg.project_run_count(db_session, pid) == 4
+    assert len(_pending(db_session)) == 1
+
+    # 予算を決め直すと、引き上げの問いは済んだことになり、続きが進む
+    cg.set_project_budget(db_session, pid, 8)
+    assert _pending(db_session) == []
+    assert cg.project_run_limit(db_session, pid, load_config()) == 8
+    run_autonomous(db_session, project_id=pid, max_cycles=60, runner="mock")
+    assert cg.project_run_count(db_session, pid) == 8
+
+
+def test_budget_validation(db_session: Session, tmp_env: Path) -> None:
+    import pytest
+
+    pid = start_goal(db_session, GOAL).project.id
+    for bad in (0, cg.MAX_PROJECT_BUDGET + 1):
+        with pytest.raises(ValueError):
+            cg.set_project_budget(db_session, pid, bad)
+    with pytest.raises(ValueError):
+        cg.set_project_budget(db_session, "NOPE", 10)
+
+
+def test_budget_command_and_console(
+    tmp_env: Path, db_session: Session, capsys: object
+) -> None:
+    from typer.testing import CliRunner
+
+    from ai_company import secretary_console as sc
+    from ai_company.cli import app
+
+    pid = start_goal(db_session, GOAL).project.id
+    db_session.commit()
+    out = CliRunner().invoke(app, ["予算", "60"])
+    assert out.exit_code == 0, out.output
+    flat = "".join(out.output.split())
+    assert "予算をWorker起動60回にしました（これまで0回）" in flat
+    out = CliRunner().invoke(app, ["cap", "0"])
+    assert out.exit_code == 2
+    answers = iter(["予算", "abc", "予算", "30", "終了"])
+    sc.run_console(runner="mock", input_fn=lambda _p: next(answers))
+    text = capsys.readouterr().out  # type: ignore[attr-defined]
+    assert "Worker 起動は 0 回です（上限 60 回）" in text
+    assert "数字で教えてください" in text
+    assert "上限を 30 回にしました" in text
+    db_session.expire_all()
+    assert cg.project_budget(db_session, pid) == 30

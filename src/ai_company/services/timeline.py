@@ -79,6 +79,8 @@ def _event_entry(event: AuditEvent) -> Entry | None:
         except ValueError:
             return None
         return Entry(at, f"納期を {d.month}/{d.day} に", et)
+    if et == "project_budget_set":
+        return Entry(at, f"予算を Worker 起動 {meta.get('runs')} 回に", et)
     if et == "project_based_on":
         n = int(meta.get("copied_files") or 0)
         return Entry(at, f"過去の案件の成果物を土台に複製（{n} ファイル）", et)

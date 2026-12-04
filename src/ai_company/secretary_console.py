@@ -34,6 +34,7 @@ _SECONDARY: dict[str, str] = {
     "rules": "決まり",
     "priority": "優先度",
     "deadline": "納期",
+    "budget": "予算",
     "timeline": "経緯",
     "catalog": "成果物の台帳",
     "switch": "切り替え",
@@ -41,6 +42,7 @@ _SECONDARY: dict[str, str] = {
 _RESUME_ALL_WORDS: tuple[str, ...] = ("全部", "全案件を進", "まとめて", "すべて進", "resume all")
 _CATALOG_WORDS: tuple[str, ...] = ("台帳", "成果物一覧", "作ったもの", "catalog")
 _TIMELINE_WORDS: tuple[str, ...] = ("経緯", "これまで", "いきさつ", "履歴を", "timeline")
+_BUDGET_WORDS: tuple[str, ...] = ("予算", "上限", "budget")
 _DEADLINE_WORDS: tuple[str, ...] = ("納期", "期限", "締め切り", "締切", "deadline")
 _PRIORITY_WORDS: tuple[str, ...] = ("優先", "至急", "後回し", "priority")
 _RULES_WORDS: tuple[str, ...] = ("決まり", "ルール", "方針", "規程", "rules")
@@ -220,6 +222,7 @@ class SecretaryConsole:
             menu.add("priority", "案件の優先度を決める（至急・通常・後回し）")
         if active:
             menu.add("deadline", "この案件の納期を決める")
+            menu.add("budget", "この案件の予算（Worker 起動回数の上限）を決める")
         # 日々の用件（進める・答える・受け取る）以外が多いときは「その他」にまとめる
         secondary = [item for item in menu.items if item[0] in _SECONDARY]
         if len(secondary) > 2:
@@ -348,6 +351,7 @@ class SecretaryConsole:
                 (_PERFORMANCE_WORDS, "performance"),
                 (_CATALOG_WORDS, "catalog"),
                 (_TIMELINE_WORDS, "timeline"),
+                (_BUDGET_WORDS, "budget"),
                 (_DEADLINE_WORDS, "deadline"),
                 (_PRIORITY_WORDS, "priority"),
                 (_ACCEPT_WORDS, "accept"),
@@ -404,6 +408,8 @@ class SecretaryConsole:
             self._catalog()
         elif action == "timeline":
             self._timeline(st)
+        elif action == "budget":
+            self._budget(st)
         elif action == "deadline":
             self._deadline(st)
         elif action == "priority":
@@ -787,6 +793,39 @@ class SecretaryConsole:
         self.say(f"秘書: 「{_short(st.project_name)}」の経緯です。")
         for line in lines:
             self.say(f"  {line}")
+
+    def _budget(self, st: _State) -> None:
+        from ai_company.config import load_config
+        from ai_company.db import session_scope
+        from ai_company.services.cost_governor import (
+            project_run_count,
+            project_run_limit,
+            set_project_budget,
+        )
+
+        if st.project_id is None or st.project_status != "ACTIVE":
+            self.say("秘書: 予算を決められる進行中の案件がありません。")
+            return
+        cfg = load_config()
+        with session_scope() as session:
+            used = project_run_count(session, st.project_id)
+            limit = project_run_limit(session, st.project_id, cfg)
+        now = f"上限 {limit} 回" if limit else "上限なし"
+        self.say(f"秘書: 「{_short(st.project_name)}」の Worker 起動は {used} 回です（{now}）。")
+        raw = self.ask("秘書: 上限を何回にしますか？（数字。空のまま Enter で戻る） ").strip()
+        if not raw:
+            return
+        if not raw.isdigit():
+            self.say("秘書: 数字で教えてください。")
+            return
+        try:
+            with session_scope() as session:
+                set_project_budget(session, st.project_id, int(raw))
+                limit = project_run_limit(session, st.project_id, cfg)
+        except ValueError as exc:
+            self.say(f"秘書: {exc}")
+            return
+        self.say(f"秘書: 上限を {limit} 回にしました。届いたら止めて、引き上げるかお聞きします。")
 
     def _deadline(self, st: _State) -> None:
         from ai_company.db import session_scope
