@@ -307,6 +307,9 @@ class SecretaryConsole:
         ):
             if lower in words:
                 return action
+        if text.endswith(("？", "?")) and len(text) > 1:
+            # 「納期は？」「指示は？」は操作ではなく質問（記録から答える）
+            return "ask"
         if len(text) <= 12:
             # 短い言葉はメニューの言い換えとして読む（長い文章は依頼）
             for words, action in (

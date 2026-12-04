@@ -1,7 +1,9 @@
 """秘書に聞く（記録だけから答える。Worker も LLM も使わない）.
 
 「いま何が止まってる？」「あとどれくらい？」「誰がやってる？」「何ができた？」
-「差し戻しは？」「回数は？」のような質問に、DB と案件フォルダの記録から短く答える。
+「差し戻しは？」「回数は？」「納期は？」「検収は？」「追加指示は？」のような案件の質問と、
+「決まりは？」「どれから進める？」「業績は？」のような会社全体の質問に、
+DB と案件フォルダの記録から短く答える。
 依頼と質問を取り違えて Worker を起動しないよう、質問らしい文を見分ける規則もここに置く。
 """
 
@@ -38,9 +40,14 @@ def looks_like_question(text: str) -> bool:
 def _project(session: Session, project_id: str | None) -> Project | None:
     if project_id:
         return session.get(Project, project_id)
-    active = session.scalars(
-        select(Project).where(Project.status == "ACTIVE").order_by(Project.created_at.desc())
-    ).first()
+    from ai_company.services.priorities import sort_projects
+
+    ordered = sort_projects(
+        session,
+        list(session.scalars(select(Project).where(Project.status == "ACTIVE")).all()),
+        newest_first=True,
+    )
+    active = ordered[0] if ordered else None
     return active or session.scalars(select(Project).order_by(Project.created_at.desc())).first()
 
 
@@ -183,7 +190,96 @@ def _runs(session: Session, project: Project) -> list[str]:
     ]
 
 
+def _deadline(session: Session, project: Project) -> list[str]:
+    from ai_company.services.deadlines import deadline_of, remaining_text
+
+    due = deadline_of(session, project.id)
+    if due is None:
+        return ["納期は決まっていません（「納期 12/10」のように決められます）。"]
+    if project.status != "ACTIVE":
+        return [f"納期は {due.month}/{due.day} でした（いまは進行中ではありません）。"]
+    return [f"納期は {remaining_text(due)} です。", *_remaining(session, project)]
+
+
+def _acceptance(session: Session, project: Project) -> list[str]:
+    from ai_company.services.acceptance import accepted_at
+    from ai_company.services.completion_report import report_path
+
+    if project.status == "CANCELLED":
+        return ["この案件は中止しました。検収はありません。"]
+    if project.status != "DONE":
+        return ["まだリリース候補になっていません。なったら検収をお願いします。"]
+    when = accepted_at(session, project.id)
+    if when is not None:
+        return [f"{when:%Y-%m-%d} に検収済みです。"]
+    out = ["リリース候補で、社長の検収待ちです（「検収」で受け取る、「指示 …」で手直し）。"]
+    report = report_path(project.id)
+    if report is not None and report.exists():
+        out.append(f"完了報告書: {report}")
+    return out
+
+
+def _directives(session: Session, project: Project) -> list[str]:
+    from ai_company.services.directives import directives_of
+    from ai_company.services.redact import single_line
+
+    events = directives_of(session, project.id)
+    if not events:
+        return ["この案件への追加指示はまだありません（「指示 …」で足せます）。"]
+    by_id = {t.id: t for t in _tasks(session, project.id)}
+    out = [f"追加指示は {len(events)} 件です。"]
+    for e in events:
+        meta = e.metadata_json or {}
+        job = by_id.get(str(meta.get("task_id") or ""))
+        state = "反映済み" if job is not None and job.status == TaskStatus.DONE else "対応中"
+        text = single_line(str(meta.get("answer") or ""))[:60]
+        out.append(f"- {meta.get('question')}: {text}（{state}）")
+    return out
+
+
+# 会社全体の質問（案件を選ばずに答える）
+def _rules_answer(session: Session) -> list[str]:
+    from ai_company.services.house_rules import rule_lines
+
+    return ["会社の決まりです。", *[f"- {x}" for x in rule_lines(session)]]
+
+
+def _order_answer(session: Session) -> list[str]:
+    from ai_company.services.deadlines import deadlines, remaining_text
+    from ai_company.services.priorities import LEVEL_JA, priorities, sort_projects
+
+    active = sort_projects(
+        session, list(session.scalars(select(Project).where(Project.status == "ACTIVE")).all())
+    )
+    if not active:
+        return ["進行中の案件はありません。"]
+    levels = priorities(session, [p.id for p in active])
+    due = deadlines(session, [p.id for p in active])
+    out = ["進める順番です（優先度 → 納期 → 古い順）。"]
+    for i, p in enumerate(active, start=1):
+        name = " ".join(p.name.split())[:30]
+        level = LEVEL_JA.get(levels.get(p.id, "normal"), "通常")
+        tail = f"・納期 {remaining_text(due[p.id])}" if p.id in due else ""
+        out.append(f"{i}. {name}（{level}{tail}）")
+    return out
+
+
+def _performance_answer(session: Session) -> list[str]:
+    from ai_company.services.performance import build_performance
+
+    return build_performance(session, days=30).lines()
+
+
+_COMPANY_INTENTS: tuple[tuple[tuple[str, ...], Callable[[Session], list[str]]], ...] = (
+    (("決まり", "ルール", "方針", "規程"), _rules_answer),
+    (("優先", "順番", "どれから", "どの案件から"), _order_answer),
+    (("業績", "成績", "実績", "今月", "経営"), _performance_answer),
+)
+
 _INTENTS: tuple[tuple[tuple[str, ...], Callable[[Session, Project], list[str]]], ...] = (
+    (("納期", "期限", "締め切り", "締切", "間に合"), _deadline),
+    (("検収", "受け取", "受領", "納品"), _acceptance),
+    (("追加指示", "指示"), _directives),
     (("止ま", "停止", "詰ま", "問題", "なぜ", "なんで", "進まない", "block"), _stuck),
     (("いつ", "どれくらい", "どのくらい", "あと", "終わ", "時間", "残り"), _remaining),
     (("誰", "だれ", "担当", "組織", "部署", "体制"), _people),
@@ -196,11 +292,14 @@ _INTENTS: tuple[tuple[tuple[str, ...], Callable[[Session, Project], list[str]]],
 def answer(session: Session, question: str, *, project_id: str | None = None) -> str:
     from ai_company.services.status_report import human_summary
 
+    q = question.strip().lower()
+    for words, company_fn in _COMPANY_INTENTS:
+        if any(w in q for w in words):
+            return "\n".join(company_fn(session))
     project = _project(session, project_id)
     if project is None:
         return "まだ案件がありません。依頼をどうぞ。"
     head = f"（案件「{' '.join(project.name.split())[:30]}」について）"
-    q = question.strip().lower()
     for words, fn in _INTENTS:
         if any(w in q for w in words):
             return "\n".join([head, *fn(session, project)])
@@ -210,6 +309,8 @@ def answer(session: Session, question: str, *, project_id: str | None = None) ->
             human_summary(session, project_id=project.id),
             "",
             "（「何が止まってる？」「あとどれくらい？」「誰がやってる？」「何ができた？」"
-            "「差し戻しは？」「回数は？」のように聞いていただくと、要点だけお答えします）",
+            "「差し戻しは？」「回数は？」「納期は？」「検収は？」「追加指示は？」"
+            "「決まりは？」「どれから進める？」「業績は？」のように聞いていただくと、"
+            "要点だけお答えします）",
         ]
     )
