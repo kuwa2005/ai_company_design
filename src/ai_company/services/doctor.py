@@ -90,6 +90,38 @@ def classify_cursor_auth(
     return ("WARN", "not logged in or whoami unsupported", "Run: agent login")
 
 
+def _configured_sandbox() -> str | None:
+    try:
+        return load_config().cursor_runner.sandbox
+    except Exception:
+        return "enabled"
+
+
+SANDBOX_HINT = (
+    "Cursor's sandbox cannot start on this PC (often AppArmor restricting "
+    "unprivileged user namespaces on Ubuntu 24.04+). Recommended: allow it per "
+    "Cursor's troubleshooting guide, with your administrator. "
+    "See 使用説明書.md §7.14"
+)
+
+
+def classify_cursor_sandbox(code: int, output: str) -> tuple[str, str, str]:
+    """(status, detail, hint) for ``agent sandbox run true``.
+
+    FAIL when the sandbox cannot start: every --runner cursor task would then
+    fail within a second ("Sandbox mode is enabled but not available").
+    """
+    from ai_company.services.cursor_runner import is_cursor_sandbox_error
+
+    text = (output or "").strip()
+    if code == 0 and "command success" in text.lower():
+        return ("PASS", "agent sandbox run true succeeded", "")
+    if is_cursor_sandbox_error(text) or code != 0:
+        first = next((ln for ln in text.splitlines() if ln.strip()), "")
+        return ("FAIL", f"sandbox not available: {first[:160]}", SANDBOX_HINT)
+    return ("WARN", "sandbox check unclear", SANDBOX_HINT)
+
+
 def _prompts_dir() -> Path:
     try:
         from ai_company.services.prompt_builder import prompts_dir
@@ -163,6 +195,21 @@ def run_doctor(*, workspace: Path | None = None) -> DoctorReport:
             code_a, f"{out_a}\n{err_a}", api_key_set=bool(os.environ.get("CURSOR_API_KEY"))
         )
         report.add("cursor_auth", status_a, detail_a, hint_a)
+
+        sandbox_mode = _configured_sandbox()
+        if sandbox_mode == "enabled":
+            # Local only: runs `true` in Cursor's sandbox, no AI request.
+            code_s, out_s, err_s = _run([exe, "sandbox", "run", "true"], timeout=30)
+            status_s, detail_s, hint_s = classify_cursor_sandbox(code_s, f"{out_s}\n{err_s}")
+            report.add("cursor_sandbox", status_s, detail_s, hint_s)
+        else:
+            report.add(
+                "cursor_sandbox",
+                "WARN",
+                f"sandbox={sandbox_mode or 'agent default'} "
+                "(commands the AI runs are not isolated by Cursor's sandbox)",
+                "To isolate them again: unset AI_COMPANY_CURSOR_SANDBOX",
+            )
 
     if not ws.exists():
         report.add("workspace", "FAIL", f"missing: {ws}", "cd into a project directory")

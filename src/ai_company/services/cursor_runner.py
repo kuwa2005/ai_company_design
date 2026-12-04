@@ -42,6 +42,36 @@ def is_cursor_auth_error(text: str) -> bool:
     return any(m in lower for m in _AUTH_ERROR_MARKERS)
 
 
+CURSOR_SANDBOX_ERROR = "cursor_sandbox"
+"""``error_kind`` of a run that failed because Cursor's sandbox cannot start."""
+
+# agent 2026.12.02 on Ubuntu (owner's PC, 2026-12-04):
+# "Error: Sandbox mode is enabled but not available on this system. Sandbox
+#  failed to start, possibly due to AppArmor configuration. …"
+_SANDBOX_ERROR_MARKERS = (
+    "sandbox mode is enabled but not available",
+    "sandbox failed to start",
+)
+
+
+def is_cursor_sandbox_error(text: str) -> bool:
+    lower = (text or "").lower()
+    return any(m in lower for m in _SANDBOX_ERROR_MARKERS)
+
+
+def cursor_environment_error(text: str) -> str | None:
+    """``error_kind`` when a failure comes from this machine's Cursor setup.
+
+    Such a failure is the same for every task (login, sandbox), so the
+    autonomous loop stops on the first one instead of failing them all.
+    """
+    if is_cursor_sandbox_error(text):
+        return CURSOR_SANDBOX_ERROR
+    if is_cursor_auth_error(text):
+        return CURSOR_AUTH_ERROR
+    return None
+
+
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 

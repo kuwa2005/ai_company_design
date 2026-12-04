@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from functools import lru_cache
 from pathlib import Path
 from typing import Any, Literal
@@ -338,12 +339,32 @@ def _read_yaml(path: Path) -> dict[str, Any]:
     return data
 
 
+CURSOR_SANDBOX_ENV = "AI_COMPANY_CURSOR_SANDBOX"
+
+
+def _apply_cursor_env_overrides(cfg: CursorRunnerConfig) -> None:
+    """Per-machine settings that must survive updates of the installed config/.
+
+    ``AI_COMPANY_CURSOR_SANDBOX=enabled|disabled`` replaces ``cursor_runner.sandbox``
+    (passed to ``agent --sandbox``). The shipped default stays ``enabled``;
+    turning it off weakens isolation of the commands the AI runs, so it is
+    a deliberate choice of the person, per machine.
+    """
+    value = os.environ.get(CURSOR_SANDBOX_ENV, "").strip().lower()
+    if not value:
+        return
+    if value not in {"enabled", "disabled"}:
+        raise ValueError(f"{CURSOR_SANDBOX_ENV} must be 'enabled' or 'disabled', got {value!r}")
+    cfg.sandbox = value
+
+
 @lru_cache(maxsize=1)
 def load_config(config_root: str | None = None) -> AppConfig:
     root = Path(config_root) if config_root else config_dir()
     settings = SettingsConfig.model_validate(_read_yaml(root / "settings.yaml"))
     budget = BudgetConfig.model_validate(_read_yaml(root / "budget.yaml"))
     cursor = CursorRunnerFile.model_validate(_read_yaml(root / "cursor_runner.yaml"))
+    _apply_cursor_env_overrides(cursor.cursor_runner)
     permissions = _read_yaml(root / "permissions.yaml")
     validation_file = ValidationFile.model_validate(_read_yaml(root / "validation.yaml"))
     return AppConfig(

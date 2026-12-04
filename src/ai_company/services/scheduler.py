@@ -14,7 +14,7 @@ from ai_company.enums import CostDecision, ProjectStatus
 from ai_company.services import cost_governor as cg
 from ai_company.services.audit import record_audit
 from ai_company.services.cleanup import run_cleanup
-from ai_company.services.cursor_runner import CURSOR_AUTH_ERROR
+from ai_company.services.cursor_runner import CURSOR_AUTH_ERROR, CURSOR_SANDBOX_ERROR
 from ai_company.services.progress import emit as progress
 from ai_company.services.staffing import (
     auto_approve_open_requests,
@@ -531,7 +531,10 @@ def run_once(
                 "success": str(bool(execution.success)),
             }
         )
-        if (execution.result_json or {}).get("error_kind") == CURSOR_AUTH_ERROR:
+        if (execution.result_json or {}).get("error_kind") in (
+            CURSOR_AUTH_ERROR,
+            CURSOR_SANDBOX_ERROR,
+        ):
             # Account-wide: every further task this cycle would fail the same way.
             # The autonomous loop sees the marked execution and stops.
             break

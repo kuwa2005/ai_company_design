@@ -179,6 +179,10 @@ def human_next_actions(
             "失敗したタスクの後ろで待っているタスクしか残っておらず、"
             "このまま回しても進まないため停止しました。"
         ),
+        "cursor_sandbox": (
+            "この PC では Cursor のサンドボックス（AI が実行するコマンドを隔離する仕組み）が"
+            "起動できないため停止しました。このまま続けても全タスクが同じ理由で失敗します。"
+        ),
         "cursor_auth": (
             "Cursor の認証エラー（APIキーが無効、またはログイン切れ）のため停止しました。"
             "このまま続けても全タスクが同じ理由で失敗します。"
@@ -330,6 +334,32 @@ def human_next_actions(
     # Priority 1.1: only work that waits on failed tasks is left
     if stopped_reason == "stalled":
         lines.extend(_stalled_guidance(session, project_id, continue_cmd))
+        return "\n".join(lines)
+
+    # Priority 1.2a: Cursor's sandbox cannot start on this machine
+    if stopped_reason == "cursor_sandbox":
+        lines.append("Cursor のサンドボックスを使えるようにしてから再開してください。")
+        lines.append("")
+        lines.append("1) 推奨（隔離を保ったまま直す）:")
+        lines.append(
+            "   Ubuntu 24.04 以降などでは AppArmor が非特権ユーザー名前空間を制限しており、"
+        )
+        lines.append(
+            "   サンドボックスが起動できないことがあります。Cursor のエラーに表示される"
+        )
+        lines.append(
+            "   トラブルシューティング手順に沿って許可してください（管理者権限が必要。"
+            "社内では管理者に相談）。"
+        )
+        lines.append("   確認: agent sandbox run true   （COMMAND SUCCESS と出れば OK）")
+        lines.append("")
+        lines.append("2) 代替（隔離なしで動かす。安全機能を弱めるため、承認を得てから）:")
+        lines.append("   export AI_COMPANY_CURSOR_SANDBOX=disabled")
+        lines.append("")
+        lines.append("3) 確認（cursor_sandbox が PASS、または承認済みの WARN）:")
+        lines.append("   ai-company doctor")
+        lines.append("4) 再開:")
+        lines.append(f"   {continue_cmd}")
         return "\n".join(lines)
 
     # Priority 1.2: Cursor cannot authenticate → log in, check, then continue

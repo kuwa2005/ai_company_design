@@ -17,9 +17,9 @@ from ai_company.paths import data_dir, executions_dir, project_root
 from ai_company.services import runlog
 from ai_company.services.audit import record_audit
 from ai_company.services.cursor_runner import (
-    CURSOR_AUTH_ERROR,
+    CURSOR_SANDBOX_ERROR,
+    cursor_environment_error,
     cursor_error_excerpt,
-    is_cursor_auth_error,
     run_cursor_cli,
 )
 from ai_company.services.progress import emit as progress
@@ -204,10 +204,21 @@ def run_cursor_worker(
         result_json["exit_code"] = capture.exit_code
         if stderr_excerpt:
             result_json["stderr_excerpt"] = stderr_excerpt
-    if not success and is_cursor_auth_error(f"{capture.stderr}\n{capture.stdout}"):
+    env_error = (
+        None if success else cursor_environment_error(f"{capture.stderr}\n{capture.stdout}")
+    )
+    if env_error is not None:
         # Every task would fail the same way: the autonomous loop stops on this.
-        result_json["error_kind"] = CURSOR_AUTH_ERROR
-        progress(f"Cursor認証エラー  {task.id}  agent login か CURSOR_API_KEY を確認してください")
+        result_json["error_kind"] = env_error
+        if env_error == CURSOR_SANDBOX_ERROR:
+            progress(
+                f"Cursorサンドボックスエラー  {task.id}  "
+                "この PC では Cursor のサンドボックスが起動できません（ai-company doctor で確認）"
+            )
+        else:
+            progress(
+                f"Cursor認証エラー  {task.id}  agent login か CURSOR_API_KEY を確認してください"
+            )
 
     reported = []
     if isinstance(result_json.get("changed_files"), list):

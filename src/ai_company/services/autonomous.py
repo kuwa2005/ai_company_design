@@ -84,15 +84,15 @@ def _policy_deadlock_progress(lines: list[str]) -> str:
     )
 
 
-def _cursor_auth_failed(session: Session, sched: SchedulerResult) -> str | None:
-    """Task id of a run this cycle that failed because Cursor rejected the login.
+def _cursor_env_failure(session: Session, sched: SchedulerResult) -> str | None:
+    """``error_kind`` of a run this cycle that failed for a machine-wide reason.
 
-    Authentication is account-wide: every later task fails the same way in
-    seconds, burning retries and cycles (owner report 2026-12-04: 40 cycles of
-    errors). Stop and tell the person to log in instead.
+    A rejected login or a sandbox that cannot start fails every later task the
+    same way in about a second, burning retries and cycles (owner reports
+    2026-12-04). Stop on the first one and tell the person what to fix.
     """
     from ai_company.db.models import Execution
-    from ai_company.services.cursor_runner import CURSOR_AUTH_ERROR
+    from ai_company.services.cursor_runner import CURSOR_AUTH_ERROR, CURSOR_SANDBOX_ERROR
 
     for d in sched.details:
         exec_id = d.get("execution_id")
@@ -100,16 +100,25 @@ def _cursor_auth_failed(session: Session, sched: SchedulerResult) -> str | None:
             continue
         execution = session.get(Execution, str(exec_id))
         payload = (execution.result_json or {}) if execution is not None else {}
-        if payload.get("error_kind") == CURSOR_AUTH_ERROR:
-            return str(d.get("task_id") or exec_id)
+        kind = payload.get("error_kind")
+        if kind in (CURSOR_AUTH_ERROR, CURSOR_SANDBOX_ERROR):
+            return str(kind)
     return None
 
 
-CURSOR_AUTH_STOP_MESSAGE = (
-    "停止  理由=Cursorの認証エラー（APIキーが無効、またはログイン切れ）。"
-    "`agent login` でログインし直すか、CURSOR_API_KEY を有効なキーに替えて（または外して）から、"
-    "`ai-company doctor` で確認して再開してください"
-)
+CURSOR_ENV_STOP_MESSAGES = {
+    "cursor_auth": (
+        "停止  理由=Cursorの認証エラー（APIキーが無効、またはログイン切れ）。"
+        "`agent login` でログインし直すか、"
+        "CURSOR_API_KEY を有効なキーに替えて（または外して）から、"
+        "`ai-company doctor` で確認して再開してください"
+    ),
+    "cursor_sandbox": (
+        "停止  理由=この PC では Cursor のサンドボックスが起動できません"
+        "（AppArmor などの設定）。下の案内に従って直し、"
+        "`ai-company doctor` で確認して再開してください"
+    ),
+}
 
 
 def _stall_cycles(cfg: AppConfig) -> int:
@@ -641,9 +650,10 @@ def continue_until_gate(
             f"延期={sched.deferred} 抑制={sched.throttled}"
         )
 
-        if _cursor_auth_failed(session, sched) is not None:
-            result.stopped_reason = "cursor_auth"
-            progress("継続実行" + CURSOR_AUTH_STOP_MESSAGE)
+        env_failure = _cursor_env_failure(session, sched)
+        if env_failure is not None:
+            result.stopped_reason = env_failure
+            progress("継続実行" + CURSOR_ENV_STOP_MESSAGES[env_failure])
             break
 
         # After a cycle: stop only for human gates or no runnable work
@@ -837,11 +847,12 @@ def run_autonomous(
             f"{_progress_snapshot(session, project_id)}"
         )
 
-        if _cursor_auth_failed(session, sched) is not None:
-            result.stopped_reason = "cursor_auth"
+        env_failure = _cursor_env_failure(session, sched)
+        if env_failure is not None:
+            result.stopped_reason = env_failure
             result.project_status = project.status
             result.summaries.append(human_summary(session, project_id=project_id))
-            progress("自動実行" + CURSOR_AUTH_STOP_MESSAGE)
+            progress("自動実行" + CURSOR_ENV_STOP_MESSAGES[env_failure])
             break
 
         wait = _time_window_stall(session, sched, cfg)
