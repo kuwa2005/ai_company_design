@@ -226,6 +226,18 @@ def _log_debug_trace(session: object, project_id: str | None) -> None:
         runlog.log(f"status --debug の取得に失敗: {exc}")
 
 
+MOCK_NOTICE = (
+    "※ 模擬実行（--runner mock）です。AI は実際には作業しておらず、"
+    "成果物（資料・コード）は作られていません。"
+    "本番の作業は --runner cursor（既定）で実行してください。"
+)
+
+
+def _print_mock_notice(runner: str) -> None:
+    if runner == "mock":
+        console.print(f"[yellow]{MOCK_NOTICE}[/yellow]")
+
+
 @app.command("start")
 def start_cmd(
     goal: str = typer.Argument(..., help="Human goal for Secretary to plan"),
@@ -240,7 +252,11 @@ def start_cmd(
         help="Run Scheduler until DONE / blocked / idle (M10 no-look loop)",
     ),
     max_cycles: int = typer.Option(40, "--max-cycles", help="Autonomous cycle cap"),
-    runner: str = typer.Option("mock", "--runner", help="mock | cursor when dispatching"),
+    runner: str = typer.Option(
+        "cursor",
+        "--runner",
+        help="cursor（既定・実際に作業）| mock（動作確認用の模擬。成果物は作られない）",
+    ),
     quiet: bool = typer.Option(
         False, "--quiet", help="Disable live progress lines on stderr"
     ),
@@ -353,6 +369,7 @@ def start_cmd(
             from ai_company.services.autonomous import run_autonomous
 
             console.print("")
+            _print_mock_notice(runner)
             console.print(
                 "[cyan]自動実行中…[/cyan] 進捗は随時表示されます "
                 "（Ctrl+C で停止）"
@@ -391,6 +408,7 @@ def start_cmd(
                 ),
                 markup=False,
             )
+            _print_mock_notice(runner)
             _log_debug_trace(session, result.project.id)
         elif dispatch:
             # Dispatch is owned by CLI → Scheduler, not Secretary.
@@ -400,6 +418,7 @@ def start_cmd(
                 f"[cyan]スケジューラ実行[/cyan] 方式={runner_ja(runner)} "
                 f"開始={sched.started} 拒否={sched.denied} 抑制={sched.throttled}"
             )
+            _print_mock_notice(runner)
             console.print(human_summary(session, project_id=result.project.id), markup=False)
 
 
@@ -879,6 +898,7 @@ def scheduler_continue(
             ),
             markup=False,
         )
+        _print_mock_notice(runner)
         _log_debug_trace(session, project)
 
 
