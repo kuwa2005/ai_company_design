@@ -18,9 +18,8 @@ from sqlalchemy.exc import OperationalError, ProgrammingError
 from sqlalchemy.orm import Session
 
 from ai_company import dynamic_registry
-from ai_company.db.models import OrgHistory, OrgRole, OrgUnit, Project, Task
+from ai_company.db.models import OrgHistory, OrgRole, OrgUnit, Project
 from ai_company.dynamic_registry import DynDepartment, DynRole, DynSection
-from ai_company.enums import TaskStatus
 from ai_company.ids import new_id
 
 # 部長は読み取り専用（部下の失敗を受けた再計画 replan だけを行う）。固定の部長と同じ扱い。
@@ -288,7 +287,7 @@ def dissolve_project_org(
         goal=(project.goal if project else "")[:2000],
         deliverable_type=deliverable_type[:32],
         structure=_structure(units, roles),
-        outcome=_outcome(session, project_id, {r.role_id for r in roles}),
+        outcome=_outcome(session, project_id, roles, units),
     )
     session.add(history)
     session.flush()
@@ -316,27 +315,12 @@ def _structure(units: list[OrgUnit], roles: list[OrgRole]) -> dict[str, Any]:
     return {"departments": depts}
 
 
-def _outcome(session: Session, project_id: str, role_ids: set[str]) -> dict[str, Any]:
-    tasks = list(
-        session.scalars(
-            select(Task).where(Task.project_id == project_id, Task.role_required.in_(role_ids))
-        ).all()
-    )
-    done = sum(1 for t in tasks if t.status == TaskStatus.DONE)
-    repairs = int(
-        session.scalar(
-            select(func.count())
-            .select_from(Task)
-            .where(Task.project_id == project_id, Task.kind == "repair")
-        )
-        or 0
-    )
-    return {
-        "tasks": len(tasks),
-        "done": done,
-        "retries": sum(int(t.retry_count or 0) for t in tasks),
-        "repairs": repairs,
-    }
+def _outcome(
+    session: Session, project_id: str, roles: list[OrgRole], units: list[OrgUnit]
+) -> dict[str, Any]:
+    from ai_company.services.org_learning import build_outcome
+
+    return build_outcome(session, project_id, roles, units)
 
 
 def recent_history(session: Session, limit: int) -> list[OrgHistory]:

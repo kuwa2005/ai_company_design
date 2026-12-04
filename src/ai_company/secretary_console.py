@@ -23,6 +23,7 @@ _STATUS_WORDS: tuple[str, ...] = ("状況", "進捗", "どう", "status")
 _ANSWER_WORDS: tuple[str, ...] = ("回答", "答え", "確認事項", "answer")
 _APPROVAL_WORDS: tuple[str, ...] = ("承認", "approval")
 _ORG_WORDS: tuple[str, ...] = ("組織", "org")
+_HISTORY_WORDS: tuple[str, ...] = ("教訓", "実績", "過去の組織", "履歴", "history")
 _SWITCH_WORDS: tuple[str, ...] = ("切り替え", "切替", "案件を選", "switch")
 _QUIT_WORDS: tuple[str, ...] = ("終了", "おわり", "終わり", "やめる", "q", "quit", "exit", "bye")
 _HELP_WORDS: tuple[str, ...] = ("?", "？", "help", "ヘルプ", "メニュー")
@@ -40,6 +41,7 @@ class _State:
     active_projects: list[tuple[str, str]] = field(default_factory=list)
     dynamic_org: bool = False
     org_lines: list[str] = field(default_factory=list)
+    has_history: bool = False
 
 
 @dataclass
@@ -116,6 +118,9 @@ class SecretaryConsole:
                 st.dynamic_org = project_has_dynamic_org(session, project.id)
                 st.org_lines = org_brief_lines(session, project.id)
             st.pending_approvals = len(list_approvals(session, status="PENDING"))
+            from ai_company.db.models import OrgHistory
+
+            st.has_history = session.scalar(select(OrgHistory.id).limit(1)) is not None
         return st
 
     def _menu(self, st: _State) -> _Menu:
@@ -131,6 +136,8 @@ class SecretaryConsole:
             menu.add("status", "状況を見る")
         if st.dynamic_org:
             menu.add("org", "この案件の組織を見る")
+        if st.has_history:
+            menu.add("history", "過去の組織と教訓を見る")
         if len(st.active_projects) > 1:
             menu.add("switch", f"案件を切り替える（進行中 {len(st.active_projects)} 件）")
         menu.add("quit", "終了")
@@ -213,6 +220,7 @@ class SecretaryConsole:
                 (_ANSWER_WORDS, "answer"),
                 (_APPROVAL_WORDS, "approval"),
                 (_STATUS_WORDS, "status"),
+                (_HISTORY_WORDS, "history"),
                 (_ORG_WORDS, "org"),
                 (_SWITCH_WORDS, "switch"),
             ):
@@ -235,6 +243,8 @@ class SecretaryConsole:
             self._status(st)
         elif action == "org":
             self._org(st)
+        elif action == "history":
+            self._history()
         elif action == "switch":
             self._switch(st)
 
@@ -298,7 +308,17 @@ class SecretaryConsole:
     def _org(self, st: _State) -> None:
         from ai_company.cli import org_cmd
 
-        org_cmd(project=st.project_id)
+        org_cmd(project=st.project_id, history=False, limit=10)
+
+    def _history(self) -> None:
+        from ai_company.db import session_scope
+        from ai_company.services.org_learning import history_report_lines
+
+        self.say("秘書: これまでに立ち上げて解散した組織と、そこから得た教訓です。")
+        with session_scope() as session:
+            for line in history_report_lines(session, 5):
+                self.say(f"  {line}")
+        self.say("秘書: 新しい依頼の組織設計では、似た依頼の教訓を参考にします。")
 
     def _switch(self, st: _State) -> None:
         for i, (pid, name) in enumerate(st.active_projects, start=1):

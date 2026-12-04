@@ -542,8 +542,18 @@ def org_cmd(
     project: str | None = typer.Option(
         None, "--project", help="この案件のために立ち上げた組織（動的組織）を表示する"
     ),
+    history: bool = typer.Option(
+        False, "--history", help="過去に立ち上げて解散した組織と、その結果・教訓を表示する"
+    ),
+    limit: int = typer.Option(10, "--limit", help="--history で表示する件数"),
 ) -> None:
     """Show departments (部) → sections (課) → roles, and department heads."""
+    if history:
+        from ai_company.services.org_learning import history_report_lines
+
+        with session_scope() as session:
+            console.print("\n".join(history_report_lines(session, limit)), markup=False)
+        return
     if project:
         from ai_company.services.dynamic_org import org_chart_lines
         from ai_company.services.org_design import minutes_path

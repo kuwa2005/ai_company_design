@@ -1022,16 +1022,11 @@ def build_org_design_context(session: Session | None, task: Task) -> str:
     )
     hints = "  (none)"
     if session is not None and od.history_hints:
-        from ai_company.services.dynamic_org import recent_history
+        from ai_company.services.org_learning import history_hint_lines
 
-        rows = recent_history(session, od.history_hints)
+        rows = history_hint_lines(session, str(data.get("goal") or ""), od.history_hints)
         if rows:
-            hints = "\n".join(
-                f"  - goal: {_clean(h.goal, 120)} / type: {h.deliverable_type} / "
-                f"structure: {_clean(json.dumps(h.structure, ensure_ascii=False), 400)} / "
-                f"outcome: {json.dumps(h.outcome, ensure_ascii=False)}"
-                for h in rows
-            )
+            hints = "\n".join(rows)
     return f"""
 ---
 Org Design Context (組織設計)
@@ -1046,7 +1041,7 @@ Permission ceiling (a role may only use these; anything else rejects the role):
 Limits: departments<={lim.max_departments}, sections/department<={lim.max_sections_per_department},
 roles/section<={lim.max_roles_per_section}, roles total<={lim.max_roles_total},
 workflow tasks<={lim.max_workflow_tasks}, instructions<={lim.max_instructions_chars} chars.
-Past organizations (hints; dissolved after their projects):
+Past organizations (data; most similar requests first, with lessons the company recorded):
 {hints}
 Read-only: do NOT edit files. Output exactly one OrgPlan JSON object.
 """
