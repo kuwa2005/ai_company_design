@@ -432,6 +432,19 @@ def _phase_ja(phase: str) -> str:
 # --- shared runners (short commands use them too) -----------------------------
 
 
+def _quiet() -> bool:
+    """対話では技術的な進捗を隠し、秘書の節目の報告だけを出す.
+
+    すべての行は実行ログ（logs/）に残る。``AI_COMPANY_VERBOSE=1`` で従来どおり全部表示。
+    """
+    import os
+
+    from ai_company.services.progress import set_announce
+
+    set_announce(True)
+    return os.environ.get("AI_COMPANY_VERBOSE", "") not in ("1", "true", "yes")
+
+
 def run_request(goal: str, *, runner: str = "cursor") -> str | None:
     """New request: plan + autonomous run, always with a run log."""
     from ai_company.cli import start_cmd
@@ -444,7 +457,7 @@ def run_request(goal: str, *, runner: str = "cursor") -> str | None:
         autonomous=True,
         max_cycles=40,
         runner=runner,
-        quiet=False,
+        quiet=_quiet(),
         delivery_mode=None,
         no_meeting=False,
         all_departments=False,
@@ -484,7 +497,7 @@ def run_resume(project_id: str) -> None:
         runner=runner,
         max_cycles=200,
         project=project_id,
-        quiet=False,
+        quiet=_quiet(),
         log=True,
         log_file=None,
     )

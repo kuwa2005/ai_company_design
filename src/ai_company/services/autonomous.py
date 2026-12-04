@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import Any
 
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
@@ -595,6 +596,25 @@ def _no_project_stop_progress(session: Session, result: AutonomousResult) -> str
     return f"継続実行完了  理由=完了条件を満たした案件を完了処理（{done} 件）"
 
 
+def _start_tracker(session: Session, project_id: str | None) -> Any:
+    """節目の報告の基準を取る（案件を指定した実行だけ）."""
+    if not project_id:
+        return None
+    from ai_company.services.milestones import MilestoneTracker
+
+    tracker = MilestoneTracker(project_id)
+    tracker.update(session)
+    return tracker
+
+
+def _announce_milestones(session: Session, tracker: Any) -> None:
+    if tracker is None:
+        return
+    from ai_company.services.milestones import announce_lines
+
+    announce_lines(tracker.update(session))
+
+
 def continue_until_gate(
     session: Session,
     *,
@@ -626,6 +646,7 @@ def continue_until_gate(
     )
 
     denied_streak = 0
+    tracker = _start_tracker(session, project_id)
     for cycle in range(1, max_cycles + 1):
         result.cycles = cycle
 
@@ -684,6 +705,7 @@ def continue_until_gate(
             project_id=project_id,
         )
         result.last_scheduler = sched
+        _announce_milestones(session, tracker)
         result.started_total += sched.started
         runlog.log_cycle(f"サイクル {cycle}", sched.details)
         progress(
@@ -768,6 +790,7 @@ def continue_until_gate(
             progress("継続実行停止  理由=最大サイクル到達")
     else:
         result.stopped_reason = result.stopped_reason or "max_cycles"
+    _announce_milestones(session, tracker)
 
     if project_id:
         project = session.get(Project, project_id)
@@ -840,6 +863,7 @@ def run_autonomous(
     denied_streak = 0
     stall_streak = 0
     stall_limit = _stall_cycles(cfg)
+    tracker = _start_tracker(session, project_id)
     for cycle in range(1, max_cycles + 1):
         result.cycles = cycle
         # A rejected/reconsidered old approval must not leave the company idle.
@@ -880,6 +904,7 @@ def run_autonomous(
             project_id=project_id,
         )
         result.last_scheduler = sched
+        _announce_milestones(session, tracker)
         result.started_total += sched.started
         runlog.log_cycle(f"サイクル {cycle}", sched.details)
         progress(
@@ -973,6 +998,7 @@ def run_autonomous(
             progress("自動実行停止  理由=最大サイクル到達")
     else:
         result.stopped_reason = result.stopped_reason or "max_cycles"
+    _announce_milestones(session, tracker)
 
     record_audit(
         session,
