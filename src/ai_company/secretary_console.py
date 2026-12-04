@@ -205,6 +205,8 @@ class SecretaryConsole:
     def _interpret(self, text: str, menu: _Menu) -> str | None:
         if not text:
             return None
+        if text.startswith(("依頼 ", "依頼　", "依頼:", "依頼：")):
+            return "request"
         if text.isdigit():
             action = menu.action_for(int(text))
             if action is None:
@@ -231,6 +233,10 @@ class SecretaryConsole:
             ):
                 if any(w in lower for w in words):
                     return action
+        from ai_company.services.secretary_answers import looks_like_question
+
+        if looks_like_question(text):
+            return "ask"
         return "request"
 
     def _do(self, action: str, text: str, st: _State) -> None:
@@ -250,6 +256,8 @@ class SecretaryConsole:
             self._org(st)
         elif action == "history":
             self._history()
+        elif action == "ask":
+            self._ask(text, st)
         elif action == "report":
             self._brief(always=True)
         elif action == "switch":
@@ -258,6 +266,9 @@ class SecretaryConsole:
     # --- actions -------------------------------------------------------
 
     def _request(self, goal: str) -> None:
+        for prefix in ("依頼 ", "依頼　", "依頼:", "依頼："):
+            if goal.startswith(prefix):
+                goal = goal[len(prefix):].strip()
         self.say(f"秘書: 「{goal}」を新しい依頼として承ります。")
         goal = self._intake(goal)
         self._estimate(goal)
@@ -298,6 +309,16 @@ class SecretaryConsole:
         for q, a in answers:
             self.say(f"  - {q.label}: {a}")
         return final
+
+    def _ask(self, question: str, st: _State) -> None:
+        from ai_company.db import session_scope
+        from ai_company.services.secretary_answers import answer
+
+        with session_scope() as session:
+            text = answer(session, question, project_id=st.project_id)
+        for line in text.splitlines():
+            self.say(f"秘書: {line}" if line else "")
+        self.say("秘書: （新しい依頼のつもりでしたら「依頼 ○○を作って」のように入力してください）")
 
     def _estimate(self, goal: str) -> None:
         from ai_company.db import session_scope

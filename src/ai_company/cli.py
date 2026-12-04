@@ -33,7 +33,6 @@ from ai_company.services.escalation import list_approvals, resolve_approval
 from ai_company.services.redact import single_line
 from ai_company.services.scheduler import run_once
 from ai_company.services.secretary import (
-    answer_question,
     human_next_actions,
     human_summary,
     list_staffing,
@@ -54,7 +53,10 @@ class _CompanyGroup(TyperGroup):
 
     def parse_args(self, ctx: Any, args: list[str]) -> list[str]:
         if args and args[0] not in self.commands and _looks_like_request(args[0]):
-            args = ["依頼", *args]
+            from ai_company.services.secretary_answers import looks_like_question
+
+            # 質問らしい文（「いま何が止まってる？」）は記録から答える。Worker は起動しない
+            args = ["ask" if looks_like_question(args[0]) else "依頼", *args]
         return super().parse_args(ctx, args)
 
 
@@ -696,13 +698,16 @@ def decide_cmd(
                 )
 
 
+@app.command("聞く")
 @app.command("ask")
 def ask_cmd(
     question: str = typer.Argument(..., help="Question for Secretary about current state"),
     project: str | None = typer.Option(None, "--project"),
 ) -> None:
+    from ai_company.services.secretary_answers import answer
+
     with session_scope() as session:
-        console.print(answer_question(session, question, project_id=project), markup=False)
+        console.print(answer(session, question, project_id=project), markup=False)
 
 
 validation_app = typer.Typer(help="Validation / Judge status")
