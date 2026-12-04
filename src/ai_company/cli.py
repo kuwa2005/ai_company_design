@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
@@ -64,6 +66,43 @@ app.add_typer(staffing_app, name="staffing")
 app.add_typer(approval_app, name="approval")
 
 console = Console()
+
+LOG_HELP = "デバッグ用の実行ログを .ai_company/logs/ に保存する（環境・Cursor の出力・判断理由）"
+LOG_FILE_HELP = "実行ログの保存先ファイル（指定すると --log も有効）"
+
+
+@contextmanager
+def _run_log(command: str, *, enabled: bool, log_file: str | None) -> Iterator[None]:
+    """``--log`` / ``--log-file``: write a redacted debug log of this run.
+
+    The log gets the environment header, every progress line, each Cursor run
+    (command, exit code, stderr, stdout head), each cycle's decisions, the
+    screen output and, if the command crashes, the traceback.
+    """
+    if not (enabled or log_file):
+        yield
+        return
+    import traceback
+
+    from ai_company.services import runlog
+
+    path = runlog.open_log(
+        Path(log_file) if log_file else runlog.default_log_path(command), command=command
+    )
+    console.print(f"[dim]実行ログ: {escape(str(path))}[/dim]")
+    was_recording = console.record
+    console.record = True
+    try:
+        yield
+    except BaseException as exc:
+        runlog.block("例外", "".join(traceback.format_exception(exc)))
+        raise
+    finally:
+        runlog.block("画面出力", console.export_text(clear=True))
+        console.record = was_recording
+        runlog.log("終了")
+        runlog.close_log()
+        console.print(f"[dim]実行ログを保存しました: {escape(str(path))}[/dim]")
 
 
 def _apply_delivery_mode_override(mode: str) -> None:
@@ -175,6 +214,18 @@ def db_restore_cmd(
     console.print(f"[yellow]restored[/yellow] {path}")
 
 
+def _log_debug_trace(session: object, project_id: str | None) -> None:
+    """With --log: add the `status --debug` trace (tasks, approvals, paths)."""
+    from ai_company.services import runlog
+
+    if not runlog.is_active():
+        return
+    try:
+        runlog.block("status --debug", stuck_trace(session, project_id=project_id))  # type: ignore[arg-type]
+    except Exception as exc:  # debugging aid only
+        runlog.log(f"status --debug の取得に失敗: {exc}")
+
+
 @app.command("start")
 def start_cmd(
     goal: str = typer.Argument(..., help="Human goal for Secretary to plan"),
@@ -204,6 +255,8 @@ def start_cmd(
     all_departments: bool = typer.Option(
         False, "--all-departments", help="重役会議に全部長を招集する"
     ),
+    log: bool = typer.Option(False, "--log", help=LOG_HELP),
+    log_file: str | None = typer.Option(None, "--log-file", help=LOG_FILE_HELP),
 ) -> None:
     """Secretary plans Tasks + Staffing Requests. Never spawns workers itself."""
     if runner not in {"mock", "cursor"}:
@@ -216,7 +269,7 @@ def start_cmd(
 
     if autonomous or dispatch:
         set_progress(not quiet)
-    with session_scope() as session:
+    with _run_log("start", enabled=log, log_file=log_file), session_scope() as session:
         result = start_goal(
             session,
             goal,
@@ -337,6 +390,7 @@ def start_cmd(
                 ),
                 markup=False,
             )
+            _log_debug_trace(session, result.project.id)
         elif dispatch:
             # Dispatch is owned by CLI → Scheduler, not Secretary.
             sched = run_once(session, runner=runner)  # type: ignore[arg-type]
@@ -771,6 +825,8 @@ def scheduler_continue(
     ),
     project: str | None = typer.Option(None, "--project", help="Limit to project id"),
     quiet: bool = typer.Option(False, "--quiet", help="Disable live progress lines"),
+    log: bool = typer.Option(False, "--log", help=LOG_HELP),
+    log_file: str | None = typer.Option(None, "--log-file", help=LOG_FILE_HELP),
 ) -> None:
     """THROTTLE／実行待ちが残っている間は自動で回し、人間承認が要るまで止めない。"""
     if runner not in {"mock", "cursor"}:
@@ -780,7 +836,10 @@ def scheduler_continue(
     from ai_company.ui_ja import runner_ja
 
     set_progress(not quiet)
-    with session_scope() as session:
+    with (
+        _run_log("continue", enabled=log, log_file=log_file),
+        session_scope() as session,
+    ):
         auto = continue_until_gate(
             session,
             project_id=project,
@@ -818,6 +877,7 @@ def scheduler_continue(
             ),
             markup=False,
         )
+        _log_debug_trace(session, project)
 
 
 @scheduler_app.command("cleanup")

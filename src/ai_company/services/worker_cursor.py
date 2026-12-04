@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import time
 from pathlib import Path
 from typing import Any
 
@@ -13,6 +14,7 @@ from ai_company.db.models import Execution, Task, Worker
 from ai_company.enums import TaskKind
 from ai_company.ids import new_id
 from ai_company.paths import data_dir, executions_dir, project_root
+from ai_company.services import runlog
 from ai_company.services.audit import record_audit
 from ai_company.services.cursor_runner import (
     CURSOR_AUTH_ERROR,
@@ -129,6 +131,7 @@ def run_cursor_worker(
         worker.pid = pid
         session.flush()
 
+    t0 = time.monotonic()
     capture = run_cursor_cli(
         task,
         stdout_path=stdout_path,
@@ -157,6 +160,17 @@ def run_cursor_worker(
         parse_kind = "coding"
 
     parsed = parse_for_kind(capture.stdout, parse_kind)
+    runlog.log_cursor_run(
+        task_id=task.id,
+        command=list(capture.command),
+        cwd=str(work_cwd) if work_cwd else None,
+        exit_code=capture.exit_code,
+        timed_out=capture.timed_out,
+        seconds=time.monotonic() - t0,
+        stdout=capture.stdout,
+        stderr=capture.stderr,
+        parse_error=parsed.error,
+    )
     success = (
         not capture.timed_out
         and capture.exit_code == 0

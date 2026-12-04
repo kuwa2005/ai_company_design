@@ -30,6 +30,9 @@ def progress_enabled() -> bool:
 
 
 def emit(message: str) -> None:
+    from ai_company.services import runlog
+
+    runlog.log(message)  # the run log keeps every line, even with --quiet
     if not _enabled:
         return
     ts = datetime.now(UTC).strftime("%H:%M:%S")

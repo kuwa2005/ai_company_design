@@ -12,6 +12,7 @@ from ai_company.db.models import Artifact, Project, Task
 from ai_company.enums import CostDecision, ProjectStatus, TaskKind, TaskStatus
 from ai_company.ids import new_id
 from ai_company.paths import executions_dir
+from ai_company.services import runlog
 from ai_company.services.audit import record_audit
 from ai_company.services.cost_governor import (
     TIME_WINDOW_DEFER_REASONS,
@@ -634,6 +635,7 @@ def continue_until_gate(
         )
         result.last_scheduler = sched
         result.started_total += sched.started
+        runlog.log_cycle(f"サイクル {cycle}", sched.details)
         progress(
             f"サイクル {cycle} 結果  開始={sched.started} 拒否={sched.denied} "
             f"延期={sched.deferred} 抑制={sched.throttled}"
@@ -828,6 +830,7 @@ def run_autonomous(
         )
         result.last_scheduler = sched
         result.started_total += sched.started
+        runlog.log_cycle(f"サイクル {cycle}", sched.details)
         progress(
             f"サイクル {cycle} 結果  開始={sched.started} 拒否={sched.denied} "
             f"延期={sched.deferred} 抑制={sched.throttled}  "
